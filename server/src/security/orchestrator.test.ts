@@ -3,9 +3,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 
 let tmpCwd: string;
 let originalCwd: string;
+let originalPath: string | undefined;
 let orchestrator: typeof import("./orchestrator.js");
 let store: typeof import("./report-store.js");
 let registry: typeof import("../projects/projects.registry.js");
@@ -19,9 +21,27 @@ before(async () => {
   process.env.SESSION_SECRET = "test-session-secret-not-for-prod";
   process.env.ADMIN_USERNAME = "admin";
   process.env.ADMIN_PASSWORD_HASH = "$2b$04$0000000000000000000000000000000000000000000000000000";
-  // None of clamscan/rkhunter/chkrootkit/lynis/ss are installed in this
-  // sandbox — that's exactly the "tool not installed" path we want to
-  // exercise here, alongside a real npm-audit run against a trivial project.
+  // clamscan/rkhunter/chkrootkit/lynis/ss must resolve to "not found" for
+  // this test's assumptions to hold — that's exactly the "tool not
+  // installed" path it wants to exercise, alongside a real npm-audit and a
+  // real apt-updates run. Relying on those binaries simply being absent from
+  // whatever machine happens to run the test suite is not safe: on a real
+  // Overlay host (the actual target of the security-scan feature) they are
+  // installed, and orchestrator.runScan() then shells out for real —
+  // clamscan in particular means a full, unthrottled scan of the entire
+  // root filesystem. Pin PATH to an isolated directory containing only
+  // symlinks to the handful of binaries this test actually wants to find
+  // (apt, npm, node — resolved via the *original* PATH before overriding
+  // it), so the "not installed" tools stay reliably not-found regardless of
+  // what's on the host.
+  originalPath = process.env.PATH;
+  const isolatedBin = path.join(tmpCwd, "isolated-bin");
+  await fs.mkdir(isolatedBin);
+  for (const bin of ["apt", "npm", "node"]) {
+    const real = execFileSync("which", [bin], { env: { PATH: originalPath ?? "" } }).toString().trim();
+    await fs.symlink(real, path.join(isolatedBin, bin));
+  }
+  process.env.PATH = isolatedBin;
   process.env.LYNIS_REPORT_PATH = path.join(tmpCwd, "lynis-report.dat");
 
   const projectDir = path.join(tmpCwd, "trivial-app");
@@ -45,6 +65,7 @@ before(async () => {
 
 after(async () => {
   process.chdir(originalCwd);
+  process.env.PATH = originalPath;
   await fs.rm(tmpCwd, { recursive: true, force: true });
 });
 
