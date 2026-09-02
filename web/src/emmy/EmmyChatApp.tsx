@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { EMMY_LONG_REPORT_CHARS } from "@overlay/shared";
 import type {
   EmmyActivity,
   EmmyArchiveEntry,
@@ -24,8 +23,6 @@ import { BackupWidget } from "../os/widgets/BackupWidget";
 import { TerminalPanel } from "../terminal/TerminalPanel";
 import { SettingsApp } from "../settings/SettingsApp";
 
-/** Above this length a reply gets "open as document"/"download" actions instead of only living in the bubble. Kept in sync with the server's PDF-generation threshold. */
-const LONG_REPORT_CHARS = EMMY_LONG_REPORT_CHARS;
 
 function downloadFilenameFor(chatTitle: string, at: string): string {
   const safeTitle = chatTitle.trim().replace(/[^\p{L}\p{N} _-]/gu, "").replace(/\s+/g, "-").slice(0, 60) || "bericht";
@@ -1410,7 +1407,7 @@ function EmmySidebar({
                 className="emmy2-dash-card"
                 onClick={() => onOpenDashboard("aktien")}
               >
-                <IconTrendingUp size={28} />
+                <IconTrendingUp size={22} />
                 <span>Aktien-Bot</span>
               </button>
               <button
@@ -1418,7 +1415,7 @@ function EmmySidebar({
                 className="emmy2-dash-card"
                 onClick={() => onOpenDashboard("ki-nachhilfe")}
               >
-                <IconGraduationCap size={28} />
+                <IconGraduationCap size={22} />
                 <span>KI-Nachhilfe</span>
               </button>
             </div>
@@ -1464,21 +1461,24 @@ function EmmySidebar({
           </section>
 
           <section className="emmy2-sidebar-section emmy2-sidebar-foot">
+            {/* Nur Icons — Beschriftung liegt im title-Tooltip (Aaron 2026-09-02). */}
             <button
               type="button"
-              className="emmy2-sidebar-reload"
+              className="emmy2-sidebar-reload emmy2-sidebar-icon-only"
               onClick={onOpenHostTerminal}
               title="Ein Server-Terminal öffnen (läuft als aaron, sudo möglich)"
+              aria-label="Server-Terminal öffnen"
             >
-              <IconTerminal size={13} /> Server-Terminal
+              <IconTerminal size={16} />
             </button>
             <button
               type="button"
-              className="emmy2-sidebar-reload"
+              className="emmy2-sidebar-reload emmy2-sidebar-icon-only"
               onClick={hardReload}
               title="Service-Worker + Cache leeren und komplett neu laden"
+              aria-label="Hart neu laden"
             >
-              <IconRefresh size={13} /> Neu laden (hart)
+              <IconRefresh size={16} />
             </button>
           </section>
         </div>
@@ -1643,26 +1643,22 @@ function MessageBubble({
   onOpenTopicWindow?: () => void;
   onRunInTerminal?: (command: string) => void;
 }) {
-  const isFinalDocument = message.role === "emmy" && message.isFinalDocument === true;
   const needsClarification = message.role === "emmy" && message.needsClarification === true;
-  const isLongReport = message.role === "emmy" && (isFinalDocument || message.text.length > LONG_REPORT_CHARS);
+  // Emmy-Antworten werden IMMER vollständig inline gerendert. Die alte
+  // "Ausführlicher Bericht / Als Dokument öffnen / In Projekt umsetzen"-
+  // Kennzeichnung (Überbleibsel aus dem alten Overlay) ist entfernt — Aaron
+  // will die Nachricht ganz sehen, nicht als gekappte Vorschau mit Buttons.
+  // onOpenDocument/onImplementInProject bleiben vorerst als ungenutzte Props
+  // (Download/PDF gibt es weiter im Dokument-Viewer, nur nicht mehr automatisch
+  // an jede lange Antwort geheftet).
+  void onOpenDocument;
+  void onImplementInProject;
   return (
-    <div className={`emmy2-bubble emmy2-bubble-${message.role}${isLongReport ? " emmy2-bubble-report" : ""}`}>
+    <div className={`emmy2-bubble emmy2-bubble-${message.role}`}>
       {needsClarification && <span className="emmy2-clarify-badge">Rückfrage vor der Recherche</span>}
-      {isLongReport && (
-        <div className="emmy2-report-actions">
-          <span className="emmy2-report-badge">{isFinalDocument ? "Abschlussdokument" : "Ausführlicher Bericht"}</span>
-          <span className="emmy2-report-buttons">
-            <button onClick={onOpenDocument}>Als Dokument öffnen</button>
-            <button className="emmy2-implement-button" onClick={onImplementInProject} title="Recherche-Ergebnis direkt in einem Projekt umsetzen">
-              In Projekt umsetzen
-            </button>
-          </span>
-        </div>
-      )}
       {message.text &&
         (message.role === "emmy" ? (
-          <div className={isLongReport ? "emmy2-report-preview" : "emmy2-markdown"}>
+          <div className="emmy2-markdown">
             {renderMiniMarkdown(message.text, { onRunInTerminal })}
           </div>
         ) : (

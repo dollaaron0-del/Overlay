@@ -1735,6 +1735,9 @@ button.active {
 }
 
 .emmy2-bubble {
+  /* fit-content: die Bubble ist nur so breit wie ihr Inhalt (bis max-width),
+     nicht mehr die volle Spaltenbreite. Kurze Nachricht = kurze Bubble. */
+  width: fit-content;
   max-width: 85%;
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-md);
@@ -1745,6 +1748,13 @@ button.active {
   margin: 0 0 var(--space-1);
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+/* Letzter Block im Text darf keinen Abstand nach unten mehr haben — sonst
+   steht zwischen Text und Footer eine optisch leere Zeile. */
+.emmy2-bubble p:last-child,
+.emmy2-markdown > *:last-child {
+  margin-bottom: 0;
 }
 
 .emmy2-bubble-footer {
@@ -2747,10 +2757,10 @@ button.active {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: var(--space-3);
+  padding: var(--space-2);
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
+  gap: var(--space-3);
 }
 
 .emmy2-sidebar-section {
@@ -2784,17 +2794,31 @@ button.active {
 
 .emmy2-sidebar-section .os-widget {
   cursor: default;
+  /* In der Sidebar kompakter als die Standard-Widget-Polsterung (32px). */
+  padding: var(--space-2);
 }
 
-/* Fuß der Sidebar: dezenter „hart neu laden"-Schalter (SW + Cache leeren). */
+.emmy2-sidebar-section .os-widget h3 {
+  margin-bottom: var(--space-1);
+  font-size: var(--fs-sm);
+}
+
+/* Fuß der Sidebar: reine Icon-Schalter (Terminal, hart neu laden), nebeneinander. */
 .emmy2-sidebar-foot {
   margin-top: auto;
   padding-top: var(--space-3);
   border-top: 1px solid var(--c-border);
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
+  flex-direction: row;
+  align-items: center;
   gap: var(--space-2);
+}
+
+.emmy2-sidebar-icon-only {
+  gap: 0;
+  padding: var(--space-1);
+  aspect-ratio: 1;
+  justify-content: center;
 }
 
 .emmy2-sidebar-reload {
@@ -2884,10 +2908,9 @@ button.active {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: var(--space-3);
+  gap: var(--space-1);
   width: 100%;
-  aspect-ratio: 1;
-  padding: var(--space-3) var(--space-2);
+  padding: var(--space-2);
   background: var(--c-surface-2);
   border: 1px solid var(--c-border);
   border-radius: var(--radius-md);
