@@ -2,9 +2,11 @@
 # Writes a sanitized model-routing snapshot for the Overlay sidebar "Modelle"
 # widget to /opt/overlay/data/model-status.json.
 #
-# Runs as the `aaron` user from cron (it has an ACL read grant on
-# /home/emmy/.openclaw; the Overlay server process, user `overlay`, does not).
-# Reads `openclaw models status --json` for the Emmy gateway's own agent state
+# Runs as the `aaron` user from cron. Since the 2026-09-02 emmy->main
+# consolidation the Overlay routes to the main gateway (user `aaron`,
+# /home/aaron/.openclaw), so this reads that instance's state. The Overlay
+# server process (user `overlay`) never runs openclaw itself.
+# Reads `openclaw models status --json` for the gateway's own agent state
 # and keeps only non-secret fields: provider profile *counts*, the resolved
 # default model and its fallback chain. No API keys, tokens or OAuth material
 # ever touch the output file. If the openclaw call fails the previous snapshot
@@ -22,9 +24,9 @@ for _nvmbin in /home/aaron/.nvm/versions/node/*/bin; do
 done
 export PATH
 
-export OPENCLAW_STATE_DIR=/home/emmy/.openclaw
-export OPENCLAW_CONFIG_PATH=/home/emmy/.openclaw/openclaw.json
-export HOME=/home/emmy
+export OPENCLAW_STATE_DIR=/home/aaron/.openclaw
+export OPENCLAW_CONFIG_PATH=/home/aaron/.openclaw/openclaw.json
+export HOME=/home/aaron
 
 raw=""
 for attempt in 1 2 3; do
@@ -64,26 +66,25 @@ fallbacks = [m for m in (j.get("fallbacks") or []) if isinstance(m, str)]
 claude_accounts = profile_count("anthropic")
 gemini_keys = profile_count("google")
 
-# `openclaw models status` only reports provider profile counts when the agent
-# state DB is readable; from the aaron cron user it usually is not, so the auth
-# block comes back empty. Fall back to the gateway config file (aaron has an ACL
-# read grant on it) and count credential profiles directly.
-if claude_accounts == 0 or gemini_keys == 0:
-    try:
-        with open("/home/emmy/.openclaw/openclaw.json") as f:
-            cfg = json.load(f)
-        profiles = (cfg.get("auth") or {}).get("profiles") or {}
-        cfg_gemini = sum(1 for p in profiles.values() if p.get("provider") == "google")
-        # claude-cli OAuth subscription profiles. The claude-cli2 second account
-        # is added once, unconditionally, further down (it never appears here).
-        cfg_claude = sum(
-            1 for p in profiles.values()
-            if p.get("provider") == "claude-cli" and p.get("mode") == "oauth"
-        )
-        claude_accounts = claude_accounts or cfg_claude
-        gemini_keys = gemini_keys or cfg_gemini
-    except Exception:
-        pass
+# The raw `openclaw models status` auth block counts every credential profile
+# (token, api-key, oauth) which over-counts "subscription seats". Prefer the
+# gateway config file and count real seats: claude-cli OAuth subscriptions
+# (+ the claude-cli2 second account, added unconditionally below) and google
+# API-key profiles. Fall back to the state-DB counts only if the file is
+# unreadable.
+try:
+    with open("/home/aaron/.openclaw/openclaw.json") as f:
+        cfg = json.load(f)
+    profiles = (cfg.get("auth") or {}).get("profiles") or {}
+    cfg_gemini = sum(1 for p in profiles.values() if p.get("provider") == "google")
+    cfg_claude = sum(
+        1 for p in profiles.values()
+        if p.get("provider") == "claude-cli" and p.get("mode") == "oauth"
+    )
+    claude_accounts = cfg_claude or claude_accounts
+    gemini_keys = cfg_gemini or gemini_keys
+except Exception:
+    pass
 
 # The claude-cli2 second-account plugin backend keeps its OAuth outside the
 # agent state DB, so `openclaw models status` never lists it as a profile —
@@ -99,7 +100,7 @@ if uses_cli2:
 
 out = {
     "generatedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-    "instance": "emmy",
+    "instance": "main",
     "default": j.get("resolvedDefault") or j.get("defaultModel") or None,
     "fallbacks": fallbacks,
     "claudeAccounts": claude_accounts,
