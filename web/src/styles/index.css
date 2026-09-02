@@ -3072,6 +3072,20 @@ button.active {
   font-size: var(--fs-xs);
 }
 
+/* Laufende Aufgabe: jüngste Log-Zeile + „vor n min" statt nur dem Ziel. */
+.emmy2-task-row-progress {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--c-text-2);
+  font-size: var(--fs-xs);
+}
+
+.emmy2-task-row-progress em {
+  color: var(--c-text-3);
+  font-style: normal;
+}
+
 .emmy2-status-row:hover {
   color: var(--c-text);
 }

@@ -1310,6 +1310,11 @@ function clip(text: string | null, max = 70): string {
  */
 function TaskRow({ task, onClick }: { task: TaskPanelItem; onClick: () => void }) {
   const done = task.status === "erledigt" || task.status === "abgebrochen";
+  const now = Date.now();
+  // Bei laufenden Aufgaben die jüngste Log-Zeile + „vor n min" zeigen, damit
+  // man den Fortschritt sieht ohne das Fenster zu öffnen (Roadmap 7a).
+  const latest = !done ? task.recentLog[task.recentLog.length - 1] : undefined;
+  const latestText = latest ? taskLogText(latest).replace(/\s+/g, " ").trim() : "";
   return (
     <button type="button" className="emmy2-task-row" onClick={onClick}>
       <span className="emmy2-task-row-head">
@@ -1322,7 +1327,14 @@ function TaskRow({ task, onClick }: { task: TaskPanelItem; onClick: () => void }
           {task.status}
         </span>
       </span>
-      {task.ziel && <span className="emmy2-task-row-goal">{clip(task.ziel)}</span>}
+      {latestText ? (
+        <span className="emmy2-task-row-progress">
+          {clip(latestText)}
+          {task.lastActivity && <em> · {formatSince(task.lastActivity, now)}</em>}
+        </span>
+      ) : (
+        task.ziel && <span className="emmy2-task-row-goal">{clip(task.ziel)}</span>
+      )}
     </button>
   );
 }
