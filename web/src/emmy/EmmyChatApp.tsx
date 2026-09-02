@@ -476,6 +476,7 @@ export function EmmyChatApp({ onOpenProject }: { onOpenProject?: (projectId: str
     setHostTerminalOpen(true);
   };
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [vaultModalOpen, setVaultModalOpen] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const centerTextareaRef = useRef<HTMLTextAreaElement>(null);
@@ -663,6 +664,15 @@ export function EmmyChatApp({ onOpenProject }: { onOpenProject?: (projectId: str
   };
 
   const sendMessage = async (opts?: { requestFinalDocument?: boolean; chatId?: string }) => {
+    // "/tresor": opens the vault form instead of sending a message. The
+    // password vault's whole point is that secrets never touch the chat
+    // pipeline (history, RAG index, digests) — so this never becomes chat
+    // text and never reaches the /messages endpoint at all.
+    if (/^\/tresor$/i.test(draft.trim()) && pending.length === 0) {
+      setDraft("");
+      setVaultModalOpen(true);
+      return;
+    }
     const targetId = opts?.chatId ?? selectedId;
     if (!targetId) return;
     const requestFinalDocument = opts?.requestFinalDocument === true;
@@ -1161,6 +1171,7 @@ export function EmmyChatApp({ onOpenProject }: { onOpenProject?: (projectId: str
           onClose={() => setOpenDocument(null)}
         />
       )}
+      {vaultModalOpen && <VaultEntryModal onClose={() => setVaultModalOpen(false)} />}
       {projectPickerRequest && (
         <ProjectPickerModal
           text={projectPickerRequest.text}
@@ -2223,6 +2234,114 @@ function DashboardWindow({ id, onClose }: { id: ProgramId; onClose: () => void }
 }
 
 /** Lets the user pick a project to push some text into as a prompt in that project's terminal — either a raw forwarded message or a wrapped "implement this research" instruction. */
+/**
+ * Structured form for the password vault, opened by typing "/tresor". Posts
+ * straight to /api/vault/entries — never via the chat /messages endpoint, so
+ * the value never enters chat history, the RAG index, digests, or Emmy's own
+ * context. See server/src/vault/vault.routes.ts and
+ * scripts/vault/vault-put.sh (workspace repo) for the write-only guarantee
+ * on the other end.
+ */
+function VaultEntryModal({ onClose }: { onClose: () => void }) {
+  const [site, setSite] = useState("");
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [note, setNote] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [savedFor, setSavedFor] = useState<string | null>(null);
+
+  const save = async () => {
+    const trimmedSite = site.trim();
+    if (!trimmedSite || !password) return;
+    setSaving(true);
+    setError(null);
+    try {
+      await api.post("/api/vault/entries", {
+        site: trimmedSite,
+        username: username.trim() || undefined,
+        password,
+        note: note.trim() || undefined,
+      });
+      setSavedFor(trimmedSite);
+      setPassword("");
+      setTimeout(onClose, 1400);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Speichern fehlgeschlagen.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="home-modal-backdrop" onClick={onClose}>
+      <div className="emmy2-vault-modal" onClick={(e) => e.stopPropagation()}>
+        <header className="emmy2-doc-head">
+          <h3>Zugangsdaten im Tresor speichern</h3>
+          <button onClick={onClose} title="Schließen">
+            <kbd>[X]</kbd>
+          </button>
+        </header>
+        {savedFor ? (
+          <p className="emmy2-vault-done">✅ Gespeichert für „{savedFor}".</p>
+        ) : (
+          <div className="emmy2-vault-form">
+            <label>
+              Website / Dienst
+              <input
+                type="text"
+                value={site}
+                onChange={(e) => setSite(e.target.value)}
+                placeholder="z. B. netflix"
+                autoFocus
+              />
+            </label>
+            <label>
+              Nutzername (optional)
+              <input type="text" value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="off" />
+            </label>
+            <label>
+              Passwort
+              <div className="emmy2-vault-password-row">
+                <input
+                  type={showPassword ? "text" : "password"}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  autoComplete="new-password"
+                />
+                <button
+                  type="button"
+                  className="emmy2-vault-toggle"
+                  onClick={() => setShowPassword((v) => !v)}
+                  title={showPassword ? "Verbergen" : "Anzeigen"}
+                >
+                  {showPassword ? "🙈" : "👁"}
+                </button>
+              </div>
+            </label>
+            <label>
+              Notiz (optional)
+              <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} />
+            </label>
+            {error && <p className="emmy2-error">{error}</p>}
+            <button
+              className="emmy2-vault-save"
+              disabled={saving || !site.trim() || !password}
+              onClick={() => void save()}
+            >
+              {saving ? "Speichere…" : "Im Tresor speichern"}
+            </button>
+            <p className="emmy2-vault-hint">
+              Landet verschlüsselt im Tresor — nie im Chatverlauf, nie für Emmy lesbar.
+            </p>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function ProjectPickerModal({
   text,
   heading,

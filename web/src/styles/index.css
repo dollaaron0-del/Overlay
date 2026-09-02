@@ -2299,6 +2299,96 @@ button.active {
   font-size: var(--fs-sm);
 }
 
+/* --- Vault entry form: "/tresor" — never touches the chat pipeline --- */
+
+.emmy2-vault-modal {
+  background: var(--c-surface);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-md);
+  width: min(420px, 92vw);
+  max-height: 85vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: var(--shadow-popover);
+}
+
+.emmy2-vault-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  overflow-y: auto;
+}
+
+.emmy2-vault-form label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--fs-sm);
+  color: var(--c-text-2);
+}
+
+.emmy2-vault-form input[type="text"],
+.emmy2-vault-form input[type="password"],
+.emmy2-vault-form textarea {
+  background: var(--c-bg);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-2);
+  color: var(--c-text);
+  font-size: var(--fs-sm);
+  font-family: inherit;
+  resize: vertical;
+}
+
+.emmy2-vault-password-row {
+  display: flex;
+  gap: var(--space-1);
+}
+
+.emmy2-vault-password-row input {
+  flex: 1;
+}
+
+.emmy2-vault-toggle {
+  background: transparent;
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-md);
+  padding: 0 var(--space-2);
+}
+
+.emmy2-vault-toggle:hover {
+  background: var(--c-surface-2);
+}
+
+.emmy2-vault-save {
+  margin-top: var(--space-1);
+  background: var(--c-accent);
+  color: var(--c-on-accent, #fff);
+  border: none;
+  border-radius: var(--radius-md);
+  padding: var(--space-2);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+.emmy2-vault-save:disabled {
+  opacity: 0.5;
+}
+
+.emmy2-vault-hint {
+  font-size: var(--fs-xs);
+  color: var(--c-text-2);
+  margin: 0;
+}
+
+.emmy2-vault-done {
+  padding: var(--space-4) var(--space-3);
+  text-align: center;
+  font-size: var(--fs-base);
+}
+
 .emmy2-att-image img {
   max-width: 220px;
   max-height: 220px;

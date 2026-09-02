@@ -23,6 +23,7 @@ import { agentDecisionsRouter } from "./agent-decisions/agent-decisions.routes.j
 import { agentDecisionsInboundRouter } from "./agent-decisions/agent-decisions-inbound.routes.js";
 import { emmySchedulerRouter } from "./emmy/emmy-scheduler.routes.js";
 import { programsRouter } from "./programs/programs.routes.js";
+import { vaultRouter } from "./vault/vault.routes.js";
 import { programsProxyMiddleware } from "./programs/programs.proxy.js";
 import { apiRateLimiter } from "./rate-limit.js";
 import { hasActiveSessions } from "./pty/pty.manager.js";
@@ -196,6 +197,7 @@ export function createApp() {
   protectedApi.use("/emmy", emmyRouter);
   protectedApi.use("/agent-decisions", agentDecisionsRouter);
   protectedApi.use("/programs", programsRouter);
+  protectedApi.use("/vault", vaultRouter);
   app.use("/api", protectedApi);
 
   if (config.isProduction) {

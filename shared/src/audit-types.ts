@@ -12,7 +12,8 @@ export type AuditEventType =
   | "overlay_update_triggered"
   | "recurring_task_triggered"
   | "research_due_check_triggered"
-  | "research_watchdog_ran";
+  | "research_watchdog_ran"
+  | "vault_entry_saved";
 
 export interface AuditEntry {
   timestamp: string; // ISO
