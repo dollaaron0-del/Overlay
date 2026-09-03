@@ -32,6 +32,7 @@ import { saveEmmyAttachments, attachmentsDir } from "./emmy-attachments.js";
 import { resolveSafePath, UnsafePathError } from "../files/safe-path.js";
 import { indexMessageForMemory, retrieveMemory, purgeMessagesFromMemory } from "./emmy-memory.js";
 import { buildEmmyTurnMessage, sessionKeyFor, turnModelFor } from "./emmy-turn-message.js";
+import { getModelOverride } from "../system/model-override.js";
 import { resetGeneralChat } from "./emmy-conversation-reset.js";
 import { getTasksPanel } from "./tasks-panel.js";
 
@@ -532,13 +533,20 @@ emmySendRouter.post("/:id/messages", async (req, res) => {
       : category === "recurring"
         ? config.EMMY_RECURRING_FALLBACK_MODEL || undefined
         : undefined;
+  // Manueller Modell-Override aus dem "Modelle"-Widget (Roadmap 5, Übergang):
+  // gilt nur für den normalen Chat, nicht für Recherche/wiederkehrende Checks —
+  // die behalten ihre eigenen Modelle. Ist ein Override gesetzt, ersetzt er
+  // sowohl das Turn-Modell als auch die Fallback-Kette (Aaron will genau DAS
+  // Modell, kein automatisches Weiterreichen).
+  const manualOverride =
+    category === "research" || category === "recurring" ? null : await getModelOverride();
   try {
     await sendEmmyHookTurnWithFallback(
       sessionKeyFor(chat.id),
       name,
       prompt,
-      turnModelFor(category, chat.researchPhase) || undefined,
-      turnFallbackModel,
+      manualOverride ?? turnModelFor(category, chat.researchPhase) ?? undefined,
+      manualOverride ? undefined : turnFallbackModel,
     );
   } catch (err) {
     // Nur bei echtem Fehler wieder auf „idle" setzen

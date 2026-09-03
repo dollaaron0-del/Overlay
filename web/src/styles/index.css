@@ -2956,6 +2956,33 @@ button.active {
   font-size: var(--fs-sm);
 }
 
+/* Manueller Modell-Wähler (Roadmap 5, Übergangslösung). */
+.emmy2-model-picker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0);
+  padding-bottom: var(--space-1);
+  margin-bottom: var(--space-1);
+  border-bottom: 1px solid var(--c-border);
+}
+
+.emmy2-model-picker label {
+  font-size: var(--fs-xs);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--c-text-3);
+}
+
+.emmy2-model-picker select {
+  background: var(--c-bg);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-sm);
+  padding: var(--space-0) var(--space-1);
+  color: var(--c-text);
+  font-size: var(--fs-sm);
+  font-family: inherit;
+}
+
 /* Modell der letzten Emmy-Antwort, direkt in der Widget-Überschrift —
    sichtbar auch im eingeklappten Zustand (die eigentliche Frage: "welche
    KI antwortet mir gerade"). Nicht in Versalien wie der Rest der Zeile. */

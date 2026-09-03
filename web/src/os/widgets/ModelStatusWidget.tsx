@@ -19,6 +19,9 @@ interface ModelStatus {
     ageSeconds: number;
     stale: boolean;
   } | null;
+  /** Manueller Modell-Override für den normalen Chat (Roadmap 5). null = automatisch. */
+  override: string | null;
+  pickable: string[];
 }
 
 /** "anthropic/claude-sonnet-5" -> "Claude Sonnet 5"; "google/gemini-3.1-flash" -> "Gemini 3.1 Flash". */
@@ -54,14 +57,28 @@ function relAge(seconds: number): string {
 export function ModelStatusWidget() {
   const [status, setStatus] = useState<ModelStatus | null>(null);
   const [expanded, setExpanded] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  const fetchStatus = () =>
+    api.get<ModelStatus>("/api/system/models").then(setStatus).catch(() => undefined);
 
   useEffect(() => {
-    const fetchStatus = () =>
-      api.get<ModelStatus>("/api/system/models").then(setStatus).catch(() => undefined);
     fetchStatus();
     const interval = setInterval(fetchStatus, 60_000);
     return () => clearInterval(interval);
   }, []);
+
+  const pickModel = async (model: string | null) => {
+    setSaving(true);
+    try {
+      await api.post("/api/system/model-override", { model });
+      await fetchStatus();
+    } catch {
+      /* ignore — widget stays on last known state */
+    } finally {
+      setSaving(false);
+    }
+  };
 
   return (
     // Reuses .system-stats-widget's collapsible-header CSS (accent bar,
@@ -95,6 +112,25 @@ export function ModelStatusWidget() {
 
       {expanded && status && (
         <>
+          <div className="emmy2-model-picker">
+            <label htmlFor="emmy2-model-select">Chat-Modell</label>
+            <select
+              id="emmy2-model-select"
+              value={status.override ?? ""}
+              disabled={saving}
+              onChange={(e) => void pickModel(e.target.value === "" ? null : e.target.value)}
+            >
+              <option value="">Automatisch (Standard + Fallback)</option>
+              {status.pickable.map((m) => (
+                <option key={m} value={m}>
+                  {prettyModel(m)}
+                </option>
+              ))}
+            </select>
+            {status.override ? (
+              <span className="emmy2-model-muted">fest gewählt — kein Auto-Fallback</span>
+            ) : null}
+          </div>
           {status.lastAnswered ? (
             <div className="emmy2-model-row">
               <span className="emmy2-model-key">Zuletzt geantwortet</span>

@@ -12,6 +12,8 @@ import { captureCpuHealthSnapshot } from "./cpu-health/cpu-health.js";
 import { readCpuHealthHistory } from "./cpu-health/cpu-health-store.js";
 import { getNetworkThroughput } from "./network-throughput.js";
 import { getModelStatus } from "./system-models.js";
+import { getModelOverride, setModelOverride, PICKABLE_MODELS } from "./system/model-override.js";
+import { z } from "zod";
 
 export const systemRouter = Router();
 
@@ -37,7 +39,24 @@ systemRouter.get("/network", (_req, res) => {
 // Emmy gateway (from data/model-status.json, refreshed by
 // deploy/model-status-snapshot.sh). See system-models.ts.
 systemRouter.get("/models", async (_req, res) => {
-  res.json(await getModelStatus());
+  const [status, override] = await Promise.all([getModelStatus(), getModelOverride()]);
+  res.json({ ...status, override, pickable: PICKABLE_MODELS });
+});
+
+// Manual model override for the Overlay chat (Roadmap 5, interim). null clears it.
+const overrideSchema = z.object({ model: z.string().nullable() });
+systemRouter.post("/model-override", async (req, res) => {
+  const parsed = overrideSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "invalid_request" });
+    return;
+  }
+  try {
+    await setModelOverride(parsed.data.model);
+    res.json({ ok: true, model: parsed.data.model });
+  } catch (err) {
+    res.status(400).json({ error: "invalid_model", message: (err as Error).message });
+  }
 });
 
 const MAX_HISTORY_HOURS = 24 * 31;
