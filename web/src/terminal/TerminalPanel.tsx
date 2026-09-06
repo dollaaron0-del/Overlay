@@ -11,6 +11,42 @@ const STATUS_LABEL = {
   reconnecting: "Verbindung wird wiederhergestellt…",
 };
 
+// xterm renders into its own <canvas>, so it can't pick up the app's CSS
+// custom properties the way the rest of the UI does — the palette has to be
+// handed to it explicitly. These values mirror the design tokens in
+// styles/index.css (--c-bg, --c-text, --c-accent, --c-danger, …); the ANSI
+// 16 are tuned down from xterm's default primaries so program output (ls,
+// git, the claude CLI) sits in the same muted Tannengrün register as
+// everything else instead of glowing. There is no light mode (see
+// OVERLAY_COLOR_PALETTE.md), so a single static theme is enough.
+const TERMINAL_THEME = {
+  background: "#0b0e14", // --c-bg
+  foreground: "#e6e9ef", // --c-text
+  cursor: "#269c66", // --c-accent-hover
+  cursorAccent: "#0b0e14",
+  selectionBackground: "rgba(38, 156, 102, 0.32)", // --c-accent-hover @ 32%
+  selectionInactiveBackground: "rgba(154, 164, 184, 0.18)", // --c-text-2 @ 18%
+  black: "#131722", // --c-surface
+  red: "#c1443f", // --c-danger
+  green: "#3a9d5c", // --c-success
+  yellow: "#cc7a2e", // --c-warning
+  blue: "#2f7fc4", // --c-info
+  magenta: "#d55181", // --c-series-5
+  cyan: "#3aa79c",
+  white: "#9aa4b8", // --c-text-2
+  brightBlack: "#6b7385", // --c-text-3
+  brightRed: "#d9615c",
+  brightGreen: "#269c66", // --c-accent-hover
+  brightYellow: "#e0a458",
+  brightBlue: "#4b9fd6",
+  brightMagenta: "#e07396",
+  brightCyan: "#5cc4ba",
+  brightWhite: "#e6e9ef", // --c-text
+};
+
+// Matches the --font-mono stack used everywhere else in styles/index.css.
+const TERMINAL_FONT_FAMILY = 'ui-monospace, "SF Mono", Menlo, Consolas, monospace';
+
 export function TerminalPanel({
   wsPath,
   pendingSend,
@@ -44,7 +80,9 @@ export function TerminalPanel({
     const term = new Terminal({
       cursorBlink: true,
       fontSize: 14,
-      theme: { background: "#0b0e14" },
+      fontFamily: TERMINAL_FONT_FAMILY,
+      lineHeight: 1.15,
+      theme: TERMINAL_THEME,
     });
     const fitAddon = new FitAddon();
     fitAddonRef.current = fitAddon;
@@ -312,7 +350,7 @@ export function TerminalPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const status = useTerminalSocket(wsPath, terminal, sendPasteRef);
+  const { status, reconnect } = useTerminalSocket(wsPath, terminal, sendPasteRef);
 
   // Fill the prompt with a command handed over from the chat, once connected.
   // Trailing newline stripped so it never auto-runs — Aaron reviews and hits
@@ -350,6 +388,11 @@ export function TerminalPanel({
       <div className="terminal-status-bar">
         <span className={`connection-dot connection-${status}`} />
         {STATUS_LABEL[status]}
+        {status !== "connected" && (
+          <button type="button" className="terminal-status-action" onClick={reconnect}>
+            Neu verbinden
+          </button>
+        )}
         <button type="button" className="terminal-paste-button" onClick={() => setPasteBoxOpen(true)}>
           Einfügen
         </button>

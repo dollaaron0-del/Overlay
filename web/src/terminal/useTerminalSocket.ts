@@ -1,10 +1,16 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { MutableRefObject } from "react";
 import type { Terminal } from "@xterm/xterm";
 import type { PtyClientMessage, PtyServerMessage } from "@overlay/shared";
 import { ReconnectingSocket, wsUrl } from "../api/ws";
 
 export type ConnectionStatus = "connecting" | "connected" | "reconnecting";
+
+// The pty ws heartbeats every 20s (HEARTBEAT_INTERVAL_MS in pty.ws.ts). Two
+// missed pings with a little slack means the connection is dead even if the
+// browser still thinks it's open — reconnect rather than sit on a rotted
+// socket, which is the common iOS/Tailscale failure mode.
+const PTY_IDLE_TIMEOUT_MS = 45_000;
 
 /**
  * Binds an xterm.js Terminal instance to a pty WebSocket at `wsPath` (e.g.
@@ -23,19 +29,32 @@ export type ConnectionStatus = "connecting" | "connected" | "reconnecting";
  * hook's socket exists on first mount, so a ref is how it reaches across;
  * it's a no-op until the socket actually opens.
  */
+export interface TerminalSocket {
+  status: ConnectionStatus;
+  /** Force an immediate reconnect — backs the status bar's "Neu verbinden". */
+  reconnect: () => void;
+}
+
 export function useTerminalSocket(
   wsPath: string | null,
   terminal: Terminal | null,
   sendPasteRef?: MutableRefObject<(text: string) => void>,
-): ConnectionStatus {
+): TerminalSocket {
   const socketRef = useRef<ReconnectingSocket<PtyServerMessage, PtyClientMessage> | null>(null);
   const [status, setStatus] = useState<ConnectionStatus>("connecting");
+
+  const reconnect = useCallback(() => {
+    setStatus("connecting");
+    socketRef.current?.reconnectNow();
+  }, []);
 
   useEffect(() => {
     if (!wsPath || !terminal) return;
 
     setStatus("connecting");
-    const socket = new ReconnectingSocket<PtyServerMessage, PtyClientMessage>(wsUrl(wsPath));
+    const socket = new ReconnectingSocket<PtyServerMessage, PtyClientMessage>(wsUrl(wsPath), {
+      idleTimeoutMs: PTY_IDLE_TIMEOUT_MS,
+    });
     socketRef.current = socket;
     if (sendPasteRef) sendPasteRef.current = (text) => socket.send({ type: "paste", data: text });
 
@@ -92,5 +111,5 @@ export function useTerminalSocket(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wsPath, terminal]);
 
-  return status;
+  return { status, reconnect };
 }

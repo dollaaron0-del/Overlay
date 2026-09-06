@@ -485,11 +485,28 @@ button.active {
 .terminal-status-bar {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-1);
   padding: var(--space-1) var(--space-2);
   font-size: var(--fs-xs);
   color: var(--c-text-2);
-  border-bottom: 1px solid var(--c-surface-2);
+  background: var(--c-surface);
+  border-bottom: 1px solid var(--c-border);
+}
+
+.terminal-status-action {
+  margin-left: var(--space-1);
+  font-size: var(--fs-xs);
+  padding: 2px var(--space-1);
+  color: var(--c-accent-hover);
+  background: transparent;
+  border: 1px solid var(--c-border-strong);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.terminal-status-action:hover {
+  background: var(--c-surface-2-hover);
+  color: var(--c-text);
 }
 
 .connection-dot {
@@ -528,6 +545,7 @@ button.active {
   min-width: 0;
   min-height: 0;
   overflow: hidden;
+  background: var(--c-bg);
 }
 
 .terminal-paste-button {

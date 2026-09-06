@@ -7,17 +7,34 @@ type Listener<T> = (msg: T) => void;
  * when a PWA is backgrounded, so a stale connection must be detected and
  * replaced quickly on return rather than silently doing nothing.
  */
+export interface ReconnectingSocketOptions {
+  /**
+   * If set, the socket is considered dead when no frame at all arrives within
+   * this many ms, and is torn down and reconnected even though the browser
+   * still reports it OPEN. iOS/Tailscale can leave a socket "open" long after
+   * the other end is gone with no `close` event ever firing; the visibility
+   * hooks only cover backgrounding, not a connection that quietly rots while
+   * the tab stays focused. Callers pass this when the server sends a regular
+   * heartbeat (the pty ws pings every 20s), so a missed heartbeat is a
+   * reliable liveness signal.
+   */
+  idleTimeoutMs?: number;
+}
+
 export class ReconnectingSocket<TServerMsg, TClientMsg> {
   private ws: WebSocket | null = null;
   private closedByUser = false;
   private backoffMs = 500;
   private readonly maxBackoffMs = 5000;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly listeners = new Set<Listener<TServerMsg>>();
   private readonly openListeners = new Set<() => void>();
   private readonly closeListeners = new Set<() => void>();
+  private readonly idleTimeoutMs: number;
 
-  constructor(private readonly url: string) {
+  constructor(private readonly url: string, options: ReconnectingSocketOptions = {}) {
+    this.idleTimeoutMs = options.idleTimeoutMs ?? 0;
     this.connect();
     document.addEventListener("visibilitychange", this.handleVisible);
     window.addEventListener("pageshow", this.handleVisible);
@@ -29,6 +46,37 @@ export class ReconnectingSocket<TServerMsg, TClientMsg> {
       this.connect();
     }
   };
+
+  private armIdleTimer(): void {
+    if (!this.idleTimeoutMs) return;
+    if (this.idleTimer !== null) clearTimeout(this.idleTimer);
+    this.idleTimer = setTimeout(() => {
+      // Drop the socket so its close handler runs the normal backoff
+      // reconnect. Guard against closedByUser so a torn-down socket doesn't
+      // resurrect itself.
+      if (this.closedByUser) return;
+      this.ws?.close();
+    }, this.idleTimeoutMs);
+  }
+
+  private clearIdleTimer(): void {
+    if (this.idleTimer !== null) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
+  }
+
+  /**
+   * Force an immediate reconnect regardless of the socket's apparent state —
+   * backing the "Neu verbinden" button in the terminal status bar, for when
+   * the automatic backoff hasn't caught up yet or the user just wants to
+   * retry now.
+   */
+  reconnectNow(): void {
+    if (this.closedByUser) return;
+    this.backoffMs = 500;
+    this.connect();
+  }
 
   private connect(): void {
     if (this.closedByUser) return;
@@ -52,11 +100,13 @@ export class ReconnectingSocket<TServerMsg, TClientMsg> {
     ws.addEventListener("open", () => {
       if (this.ws !== ws) return;
       this.backoffMs = 500;
+      this.armIdleTimer();
       for (const l of this.openListeners) l();
     });
 
     ws.addEventListener("message", (event) => {
       if (this.ws !== ws) return;
+      this.armIdleTimer();
       try {
         const msg = JSON.parse(event.data) as TServerMsg;
         for (const l of this.listeners) l(msg);
@@ -67,6 +117,7 @@ export class ReconnectingSocket<TServerMsg, TClientMsg> {
 
     ws.addEventListener("close", () => {
       if (this.ws !== ws) return;
+      this.clearIdleTimer();
       for (const l of this.closeListeners) l();
       if (this.closedByUser) return;
       const delay = this.backoffMs;
@@ -102,6 +153,7 @@ export class ReconnectingSocket<TServerMsg, TClientMsg> {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
+    this.clearIdleTimer();
     this.ws?.close();
   }
 }
