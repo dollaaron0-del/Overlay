@@ -10,6 +10,8 @@ import {
 } from "./emmy-store.js";
 import { publishEmmyMessage, publishEmmyChats, publishEmmyChatCleared } from "./emmy-bus.js";
 import { indexTextForMemory } from "./emmy-memory.js";
+import { sessionKeyFor } from "./emmy-turn-message.js";
+import { resetGatewaySession } from "../openclaw/openclaw-webhook.js";
 import { config } from "../config.js";
 import { generateOllamaCompletion } from "../security/ollama-client.js";
 
@@ -203,6 +205,14 @@ export async function resetGeneralChat(
   // Archives the verbatim history and leaves the general chat present but empty.
   await deleteChat(GENERAL_CHAT_ID);
   publishEmmyChatCleared(GENERAL_CHAT_ID);
+
+  // The digest + archive above only blank *our* store. The OpenClaw gateway
+  // still holds the full transcript for this chat's session and keeps replaying
+  // it on every future turn (slow resume → chat client timeouts). Reset it
+  // there too, on the same key the chat's normal turns use. Best-effort — our
+  // digest is already saved, so a gateway hiccup here just means the next /new
+  // catches up.
+  await resetGatewaySession(sessionKeyFor(GENERAL_CHAT_ID), "Overlay-Chat");
 
   const lead = spinoffNote ? `${spinoffNote.trim()} ` : reason === "spinoff" ? "Das läuft jetzt als eigene Aufgabe. " : "";
   const seedText =
