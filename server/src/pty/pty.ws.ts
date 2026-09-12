@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 import type { WebSocket } from "ws";
 import type { PtyClientMessage, PtyServerMessage } from "@overlay/shared";
 import { getProject } from "../projects/projects.registry.js";
-import { getOrCreateSession } from "./pty.manager.js";
-import { getOrCreateHostSession } from "./host-terminal.manager.js";
+import { getOrCreateSession, evictSession } from "./pty.manager.js";
+import { getOrCreateHostSession, evictHostSession } from "./host-terminal.manager.js";
 import type { PtySession } from "./pty.session.js";
 
 const HEARTBEAT_INTERVAL_MS = 20_000;
@@ -33,7 +33,7 @@ export async function handlePtyConnection(ws: WebSocket, projectId: string): Pro
     ws.close(4500, "session_start_failed");
     return;
   }
-  attachPtySession(ws, session);
+  attachPtySession(ws, session, () => evictSession(project.id));
 }
 
 /**
@@ -42,14 +42,20 @@ export async function handlePtyConnection(ws: WebSocket, projectId: string): Pro
  * handlePtyConnection above there is nothing here that can throw.
  */
 export function handleHostPtyConnection(ws: WebSocket): void {
-  attachPtySession(ws, getOrCreateHostSession());
+  attachPtySession(ws, getOrCreateHostSession(), evictHostSession);
 }
 
-function attachPtySession(ws: WebSocket, session: PtySession): void {
+/**
+ * `evict` force-kills the underlying pty and removes it from its manager, so
+ * a subsequent reconnect spawns a fresh one — invoked on a "kill" message
+ * from the client (the "Neu starten" button).
+ */
+function attachPtySession(ws: WebSocket, session: PtySession, evict: () => void): void {
   // Identifies this one browser tab for the duration of the connection, so
   // its viewport can be dropped from the session's size arbitration when it
   // goes away (see PtySession.setClientSize).
   const clientId = randomUUID();
+  session.addClient(clientId);
 
   const send = (msg: PtyServerMessage) => {
     if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg));
@@ -83,6 +89,15 @@ function attachPtySession(ws: WebSocket, session: PtySession): void {
         break;
       case "resize":
         session.setClientSize(clientId, msg.cols, msg.rows);
+        break;
+      case "kill":
+        // Tear the session down server-side, then close this socket. The
+        // client's ReconnectingSocket is not closedByUser, so its backoff
+        // reconnect fires immediately and lands on a freshly spawned pty
+        // (getOrCreate* rebuilds it after the evict). Nothing to send back —
+        // the pty's own onExit already emitted an "exit" frame.
+        evict();
+        ws.close(4200, "session_killed");
         break;
       case "pong":
         break;

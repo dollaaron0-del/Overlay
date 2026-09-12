@@ -19,3 +19,6 @@ server/scripts/*.js
 
 # runtime data (app writes sessions/audit here, cwd-relative)
 /data/
+.env.bak-*
+__pycache__/
+*.pyc

@@ -33,11 +33,13 @@ try {
     recurring: { triggered: string[]; failed: string[] };
     researchDueChecks: { triggered: string[]; failed: string[] };
     researchWatchdog?: { redispatched: string[]; gaveUp: string[] };
+    claudeLimitResume?: { resumed: string[]; stillLimited: boolean };
   };
   console.log(
     `[emmy-scheduler] recurring: triggered=${result.recurring.triggered.length} failed=${result.recurring.failed.length}; ` +
       `researchDueChecks: triggered=${result.researchDueChecks.triggered.length} failed=${result.researchDueChecks.failed.length}; ` +
-      `researchWatchdog: redispatched=${result.researchWatchdog?.redispatched.length ?? 0} gaveUp=${result.researchWatchdog?.gaveUp.length ?? 0}`,
+      `researchWatchdog: redispatched=${result.researchWatchdog?.redispatched.length ?? 0} gaveUp=${result.researchWatchdog?.gaveUp.length ?? 0}; ` +
+      `claudeLimitResume: resumed=${result.claudeLimitResume?.resumed.length ?? 0} stillLimited=${result.claudeLimitResume?.stillLimited ?? false}`,
   );
   process.exit(0);
 } catch (err) {

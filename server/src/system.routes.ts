@@ -108,6 +108,41 @@ systemRouter.post("/update", async (_req, res) => {
   }
 });
 
+// Abends antippen: der Server holt ~30 min Wartung nach (Backups etc.),
+// geht dann per rtcwake in S3-Standby und weckt sich zur gewählten Uhrzeit
+// selbst wieder. Gleiche Privileg-Trennung wie /update: dieser unprivilegierte
+// Web-User darf nur den root-Dienst anstoßen (server-standby@HHMM.service,
+// eng gefasste sudoers-Regel in /etc/sudoers.d/overlay-standby). --no-block,
+// weil der Dienst stundenlang blockiert (Suspend bis zum Weckalarm).
+const STANDBY_WAKE_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
+const STANDBY_TRIGGER_TIMEOUT_MS = 15_000;
+
+systemRouter.post("/standby", async (req, res) => {
+  const parsed = z.object({ wake: z.string() }).safeParse(req.body);
+  if (!parsed.success || !STANDBY_WAKE_RE.test(parsed.data.wake.trim())) {
+    res.status(400).json({ error: "invalid_wake", message: "wake muss HH:MM sein (00:00–23:59)" });
+    return;
+  }
+  const wake = parsed.data.wake.trim();
+  const unit = `server-standby@${wake.replace(":", "")}.service`;
+  try {
+    const result = await runCommand("sudo", ["systemctl", "start", "--no-block", unit], {
+      timeoutMs: STANDBY_TRIGGER_TIMEOUT_MS,
+    });
+    if (result.exitCode !== 0) {
+      res.status(500).json({
+        error: "trigger_failed",
+        message: `sudo systemctl start --no-block ${unit} fehlgeschlagen (exit ${result.exitCode}): ${result.stderr.slice(0, 500) || "sudoers/Unit eingerichtet? scripts/standby/README.md"}`,
+      });
+      return;
+    }
+    await appendAuditEntry({ type: "server_standby_triggered", detail: wake });
+    res.json({ ok: true, wake });
+  } catch (err) {
+    res.status(500).json({ error: "trigger_failed", message: (err as Error).message });
+  }
+});
+
 // How the triggered run actually went. Needed because "queued" is all the
 // trigger above can ever report: an update that dies in its first second
 // (a checkout with local changes makes `git merge --ff-only` abort) used to

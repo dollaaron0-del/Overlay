@@ -11,6 +11,8 @@ interface ModelLane {
 interface ModelStatus {
   lanes: ModelLane[];
   lastAnswered: { model: string; at: string; ageSeconds: number } | null;
+  /** Both Claude accounts rate-limited right now; chat is on Gemini. null when fine. */
+  claudeLimited: { since: string; resetHint: string | null } | null;
   instance: {
     name: string;
     claudeAccounts: number;
@@ -93,7 +95,16 @@ export function ModelStatusWidget() {
         title={expanded ? "Details ausblenden" : "Modell-Zuordnung einblenden"}
       >
         <span>Modelle</span>
-        {status?.lastAnswered ? (
+        {status?.claudeLimited ? (
+          <span
+            className="emmy2-model-limit"
+            title={`Claude am Limit seit ${new Date(status.claudeLimited.since).toLocaleString("de-DE")}${
+              status.claudeLimited.resetHint ? ` · wieder ab ${status.claudeLimited.resetHint}` : ""
+            }`}
+          >
+            🔴 Claude am Limit
+          </span>
+        ) : status?.lastAnswered ? (
           <span
             className="emmy2-model-head-current"
             title={`Modell der letzten Emmy-Antwort im Overlay-Chat · ${relAge(

@@ -58,6 +58,14 @@ export interface EmmyTurnMessageOptions {
    * quality (the model already has the full version in its own context).
    */
   isFirstMessage?: boolean;
+  /**
+   * Claude is rate-limited (both accounts) and this turn is running on a Gemini
+   * fallback: answer with an implementation *plan* only — no code, no file
+   * edits, no irreversible steps — and note that the actual work waits for
+   * Claude. Set by the router (model-routing.ts) for "heavy" turns while
+   * limited; see whenClaudeLimited.heavyBehavior.
+   */
+  planOnly?: boolean;
 }
 
 /**
@@ -91,6 +99,7 @@ export function buildEmmyTurnMessage(
   // truncated reminder. Only routes.ts's two real per-message call sites and
   // the scheduler's always-a-follow-up call sites explicitly pass a value.
   const isFirstMessage = opts.isFirstMessage ?? true;
+  const planOnly = opts.planOnly === true;
 
   // The general chat is a normal conversation until a message turns into a
   // task (spun off in emmy.routes.ts). So a general-chat turn gets a lean
@@ -128,6 +137,13 @@ export function buildEmmyTurnMessage(
     lines.push("Angehängte Dateien (mit deinen Tools direkt lesbar):");
     for (const a of attachmentPaths) lines.push(`- ${a.abs}  („${a.name}")`);
   }
+  if (planOnly) {
+    lines.push("");
+    lines.push("--- Claude ist gerade am Limit: nur Plan, keine Umsetzung ---");
+    lines.push(
+      `Beide Claude-Kontingente sind erschöpft, du läufst auf einem Ausweich-Modell (Gemini). Für diese Anfrage erstellst du deshalb NUR einen Umsetzungsplan — kein Code, keine Datei-Änderungen, keine irreversiblen Schritte. Halt den Plan knapp und konkret: Vorgehen in Schritten, betroffene Dateien/Komponenten, Risiken, offene Punkte. Sag am Ende klar, dass die eigentliche Umsetzung wartet, bis Claude wieder da ist — Aaron stößt sie dann an.`,
+    );
+  }
   if (isFirstMessage) {
     lines.push("");
     lines.push("--- So antwortest du ---");
@@ -142,6 +158,9 @@ export function buildEmmyTurnMessage(
     );
     lines.push(
       `Häng an den finalen POST (den mit "text") zusätzlich "model":"<deine aktuelle Modell-Identität aus deinem Runtime-Kontext, z. B. claude-sonnet-5 oder google/gemini-3.1-flash>" an — Overlay zeigt Aaron damit in der Seitenleiste, welche KI ihm gerade geantwortet hat. Bei Zwischenständen ("activity") nicht nötig.`,
+    );
+    lines.push(
+      `Musstest du wegen eines erschöpften Claude-Kontingents auf ein anderes Modell wechseln und nennt die Fehlermeldung einen Zeitpunkt, ab dem es wieder geht? Dann häng "claudeResetHint":"<dieser Zeitpunkt, z. B. 14:30 oder in 2h>" an denselben POST — Overlay zeigt Aaron dann an, ab wann Claude wieder verfügbar ist.`,
     );
 
     if (!lean) {
@@ -294,7 +313,7 @@ export function buildEmmyTurnMessage(
       `Fertig ist die Recherche, wenn weitere Quellen/Zeit keinen echten Mehrwert mehr bringen — nicht wenn eine Uhr abläuft. Merkzeichen dafür: neue Quellen bestätigen nur noch, was du schon hast, statt Neues zu liefern; du könntest Aarons Frage jetzt fundiert und mit eigener Einschätzung beantworten. Häng nicht künstlich dran, nur um Zeit zu füllen — aber erklär dir auch ehrlich, ob "genug" wirklich stimmt oder nur bequem ist, bevor du abschließt.`,
     );
     lines.push(
-      `Wenn du an deinem Modell erkennst, dass du NICHT das primäre Recherche-Modell bist (ein Fallback läuft, z. B. weil ein Claude-Kontingent leer war): behandle deine Ergebnisse als ausführlichen Zwischenstand, nicht als endgültigen Abschluss. Poste sie mit "text" UND "interim":true — so bleibt die Recherche-Phase offen, damit das primäre Modell beim nächsten Turn übernehmen, prüfen und die finale Zusammenfassung schreiben kann. Nur wenn absehbar ist, dass das primäre Modell noch lange nicht verfügbar ist und Aaron sonst tagelang ohne Ergebnis dasteht, schließ selbst mit "text" (ohne "interim") ab.`,
+      `Wenn du an deinem Modell erkennst, dass du NICHT das primäre Recherche-Modell bist (ein Fallback läuft, z. B. weil ein Claude-Kontingent leer war): behandle deine Ergebnisse IMMER als ausführlichen Zwischenstand, nie als endgültigen Abschluss. Poste sie mit "text" UND "interim":true — so bleibt die Recherche-Phase offen. Schließ NICHT selbst ab, auch nicht wenn es lange dauern könnte: Aaron will diese Aufgabe fertig auf Claude, nicht schneller auf einem schwächeren Modell — ein automatischer Scheduler-Tick (alle ~15 Minuten) übernimmt und schließt ab, sobald Claude wieder verfügbar ist, das musst du nicht selbst abfedern.`,
     );
     if (dueAt) {
       lines.push(

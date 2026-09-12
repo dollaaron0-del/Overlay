@@ -1,0 +1,8 @@
+#!/bin/bash
+# PDF Generator wrapper - simpler invocation
+# Usage: ./pdf-gen --template aktien-bot --data data.json --output out.pdf
+
+VENV_PYTHON="/opt/overlay/venv-pdf/bin/python3"
+SCRIPT="/opt/overlay/scripts/pdf-generator.py"
+
+exec "$VENV_PYTHON" "$SCRIPT" "$@"

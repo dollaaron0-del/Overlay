@@ -6,6 +6,8 @@ import { sendEmmyHookTurnWithFallback } from "../openclaw/openclaw-webhook.js";
 import { publishEmmyMessage } from "./emmy-bus.js";
 import { markWorking } from "./emmy-activity.js";
 import { appendAuditEntry } from "../audit/audit-log.js";
+import { loadRoutingCatalog } from "./model-routing.js";
+import { getClaudeLimit } from "./claude-limit-state.js";
 
 const ACTOR = "emmy-scheduler";
 
@@ -16,7 +18,7 @@ const ACTOR = "emmy-scheduler";
  * fallback model. Long deep-research runs are expected; this is well past any
  * legitimate "still reading sources" window with zero sign of life.
  */
-const RESEARCH_STALL_HOURS = 4;
+const RESEARCH_STALL_HOURS = 1;
 /** Give up (and tell Aaron) after this many watchdog re-dispatches. */
 const RESEARCH_STALL_MAX_RETRIES = 2;
 /** After N consecutive near-identical recurring answers, double the interval (capped). */
@@ -37,6 +39,20 @@ function lastRecurringAnswersAreRepeating(messages: EmmyMessage[]): boolean {
   if (emmyAnswers.length < RECURRING_REPEAT_LIMIT) return false;
   const norm = emmyAnswers.map((m) => normaliseForRepeatCheck(m.text));
   return norm.every((n) => n.length > 0 && n === norm[0]);
+}
+
+/**
+ * 2026-09-12 (Aaron): recurring checks default to the cheap Gemini tier so
+ * unattended background work never draws down the weekly Claude limit — but a
+ * check on a heavy topic (finance, security, …) needs Sonnet's judgement to be
+ * actually reliable, same "heavy" keyword list the general chat router uses
+ * (data/model-routing.json), so there is one place to retune it, not two.
+ */
+async function isHeavyRecurringTopic(chat: EmmyChat, allMessages: EmmyMessage[]): Promise<boolean> {
+  const catalog = await loadRoutingCatalog();
+  const firstUserMessage = allMessages.find((m) => m.role === "me")?.text ?? "";
+  const haystack = `${chat.title} ${firstUserMessage}`.toLowerCase();
+  return catalog.escalation.heavyKeywords.some((k) => haystack.includes(k));
 }
 
 function isDue(chat: EmmyChat, now: number): boolean {
@@ -104,11 +120,12 @@ export async function runRecurringTasksTick(): Promise<{ triggered: string[]; fa
       const prompt = buildEmmyTurnMessage(chat.title, chat.kind, chat.id, userText, recentMessages, chat.category, chat.researchPhase, {
         isFirstMessage: false, // recurring check on an existing chat, never the chat's first turn
       });
+      const heavy = await isHeavyRecurringTopic(chat, allMessages);
       await sendEmmyHookTurnWithFallback(
         sessionKeyFor(chat.id),
         "Overlay Scheduler",
         prompt,
-        config.EMMY_RECURRING_MODEL || undefined,
+        heavy ? undefined : config.EMMY_RECURRING_MODEL || undefined,
         config.EMMY_RECURRING_FALLBACK_MODEL || undefined,
       );
       await updateChat(chat.id, { lastRecurringCheckAt: new Date(now).toISOString() });
@@ -131,13 +148,33 @@ export async function runRecurringTasksTick(): Promise<{ triggered: string[]; fa
   return { triggered, failed };
 }
 
+/**
+ * Posts the visible "pausing, not degrading" note and marks the chat so
+ * runClaudeLimitResumeTick picks it up instead of any other tick renudging
+ * it every 15 minutes. Shared by the due-check and stall-watchdog ticks (see
+ * also the equivalent inline version in emmy.routes.ts for the two live
+ * dispatch paths — same message, different file, not worth a shared module
+ * for two call sites each).
+ */
+async function pauseForClaudeLimit(chatId: string): Promise<void> {
+  const note = await appendMessage(
+    chatId,
+    "emmy",
+    "Beide Claude-Kontingente sind gerade aufgebraucht. Ich pausiere diese Recherche, statt sie mit einem schwächeren Modell zu Ende zu bringen — sobald wieder Kapazität da ist, mache ich automatisch weiter (Prüfung alle ~15 Minuten).",
+  );
+  publishEmmyMessage(note);
+  await updateChat(chatId, { status: "in_progress", claudeLimitPausedAt: new Date().toISOString() });
+}
+
 function isResearchStatusCheckDue(chat: EmmyChat, now: number): boolean {
   if (chat.kind !== "task" || chat.status === "done") return false;
   if (chat.category !== "research" || !chat.dueAt) return false;
   // Already delivered her first summary (or this was already nudged once) —
   // buildEmmyTurnMessage's due-passed block only applies pre-discussion, and
   // dueCheckSentAt makes this fire once per task, not every 15-minute tick.
-  if (chat.researchPhase === "discussion" || chat.dueCheckSentAt) return false;
+  // A chat paused for a Claude-limit (claudeLimitPausedAt) is handled by
+  // runClaudeLimitResumeTick instead, not renudged here.
+  if (chat.researchPhase === "discussion" || chat.dueCheckSentAt || chat.claudeLimitPausedAt) return false;
   return now >= new Date(chat.dueAt).getTime();
 }
 
@@ -162,6 +199,10 @@ export async function runResearchDueChecksTick(): Promise<{ triggered: string[];
 
   for (const chat of due) {
     try {
+      if ((await getClaudeLimit()).limited) {
+        await pauseForClaudeLimit(chat.id);
+        continue;
+      }
       const recentMessages = (await listMessages(chat.id)).slice(-config.EMMY_MEMORY_RECENT_MESSAGES);
       const userText = `[Automatischer Status-Check] Das Zeitfenster für diese Recherche ist abgelaufen. Wie ist der Stand?`;
       const prompt = buildEmmyTurnMessage(chat.title, chat.kind, chat.id, userText, recentMessages, chat.category, chat.researchPhase, {
@@ -201,6 +242,8 @@ export async function runResearchDueChecksTick(): Promise<{ triggered: string[];
 function isResearchStalled(chat: EmmyChat, lastMessageAt: number, now: number): boolean {
   if (chat.kind !== "task" || chat.status !== "in_progress") return false;
   if (chat.category !== "research" || chat.researchPhase === "discussion") return false;
+  // Already paused for a Claude limit — runClaudeLimitResumeTick owns it now.
+  if (chat.claudeLimitPausedAt) return false;
   const refs = [
     new Date(chat.createdAt).getTime(),
     chat.dueCheckSentAt ? new Date(chat.dueCheckSentAt).getTime() : 0,
@@ -255,6 +298,16 @@ export async function runStalledResearchWatchdogTick(): Promise<{ redispatched: 
       continue;
     }
 
+    // Both Claude accounts limited: a redispatch here would fall through to
+    // EMMY_RESEARCH_FALLBACK_MODEL_2 (Gemini) and count against the retry
+    // budget for a run that was never going to reach Claude anyway. Pause
+    // instead — no retry spent, runClaudeLimitResumeTick resumes it once the
+    // limit clears.
+    if ((await getClaudeLimit()).limited) {
+      await pauseForClaudeLimit(chat.id);
+      continue;
+    }
+
     try {
       const recentMessages = messages.slice(-config.EMMY_MEMORY_RECENT_MESSAGES);
       const userText = `[Automatischer Watchdog] Zu dieser Recherche kam bisher keine Antwort zurück — der vorige Durchlauf ist abgebrochen. Bitte die Recherche neu aufnehmen und wie vereinbart einen Zwischenstand bzw. das Ergebnis an /api/emmy/inbound posten.`;
@@ -299,4 +352,59 @@ export async function runStalledResearchWatchdogTick(): Promise<{ redispatched: 
   }
 
   return { redispatched, gaveUp };
+}
+
+/**
+ * One tick of the Claude-limit resume check (Aaron, 2026-09-12): finds every
+ * chat paused by pauseForClaudeLimit()/the equivalent inline checks in
+ * emmy.routes.ts, and — once getClaudeLimit() reports the limit has cleared
+ * (a real recovery, or the optimistic reset-hint TTL simply expiring, see
+ * claude-limit-state.ts) — redispatches each one with a plain "continue" turn
+ * on the normal primary-then-SONNET_B chain, same models a live message
+ * would use. If the TTL guess turned out to be too early and Claude is still
+ * actually limited, the redispatch falls through to the Gemini tier again —
+ * per emmy-turn-message.ts's research-fallback instructions the model then
+ * marks that answer "interim", so it does not count as the task being done;
+ * the next tick, ~15 minutes later, simply tries again. Runs off the same
+ * systemd-timer-driven /run-now endpoint as the other ticks, so the guarantee
+ * holds across an Overlay or gateway restart: the pause/resume state lives on
+ * disk (emmy-chats.json + claude-limit.json), not in any in-memory process
+ * that a restart could wipe.
+ */
+export async function runClaudeLimitResumeTick(): Promise<{ resumed: string[]; stillLimited: boolean }> {
+  const chats = await listChats();
+  const paused = chats.filter((chat) => chat.claudeLimitPausedAt && chat.status !== "done");
+  if (paused.length === 0) return { resumed: [], stillLimited: false };
+  if ((await getClaudeLimit()).limited) return { resumed: [], stillLimited: true };
+
+  const resumed: string[] = [];
+  for (const chat of paused) {
+    try {
+      const recentMessages = (await listMessages(chat.id)).slice(-config.EMMY_MEMORY_RECENT_MESSAGES);
+      const userText = `[Automatische Fortsetzung] Das Claude-Kontingent ist wieder verfügbar. Bitte diese Recherche wie ursprünglich vereinbart fortsetzen bzw. abschließen.`;
+      const prompt = buildEmmyTurnMessage(chat.title, chat.kind, chat.id, userText, recentMessages, chat.category, chat.researchPhase, {
+        dueAt: chat.dueAt,
+        sourceBound: chat.sourceBound,
+        isFirstMessage: false,
+      });
+      await sendEmmyHookTurnWithFallback(
+        sessionKeyFor(chat.id),
+        "Overlay Scheduler",
+        prompt,
+        turnModelFor(chat.category, chat.researchPhase) || undefined,
+        [config.EMMY_RESEARCH_FALLBACK_MODEL || undefined, config.EMMY_RESEARCH_FALLBACK_MODEL_2 || undefined],
+      );
+      await updateChat(chat.id, { claudeLimitPausedAt: null });
+      markWorking(chat.id, undefined, undefined, chat.category);
+      resumed.push(chat.id);
+    } catch (err) {
+      console.error(`[emmy-scheduler] claude-limit resume for chat ${chat.id} failed: ${(err as Error).message}`);
+    }
+  }
+
+  if (resumed.length > 0) {
+    await appendAuditEntry({ type: "claude_limit_resumed", actor: ACTOR, detail: `resumed=${resumed.length}` });
+  }
+
+  return { resumed, stillLimited: false };
 }

@@ -113,6 +113,14 @@ export interface EmmyChat {
   researchStallRetries?: number;
   /** ISO timestamp of the last stalled-research watchdog re-dispatch — part of the "has anything happened here" staleness reference. */
   researchStallNudgedAt?: string;
+  /**
+   * Set instead of dispatching a turn when both Claude accounts are rate-
+   * limited (see claude-limit-state.ts) and the task is one Aaron wants
+   * finished on Sonnet, not silently completed on a downgraded fallback
+   * model. Cleared by emmy-scheduler.ts's runClaudeLimitResumeTick once the
+   * limit clears and the task is redispatched. Absent = not paused.
+   */
+  claudeLimitPausedAt?: string;
 }
 
 /**

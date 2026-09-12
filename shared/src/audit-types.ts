@@ -10,9 +10,11 @@ export type AuditEventType =
   | "idea_plan_saved"
   | "idea_attachment_added"
   | "overlay_update_triggered"
+  | "server_standby_triggered"
   | "recurring_task_triggered"
   | "research_due_check_triggered"
   | "research_watchdog_ran"
+  | "claude_limit_resumed"
   | "vault_entry_saved";
 
 export interface AuditEntry {

@@ -378,6 +378,14 @@ function IconRefresh(props: { size?: number }) {
   );
 }
 
+function IconMoon(props: { size?: number }) {
+  return (
+    <Icon {...props}>
+      <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+    </Icon>
+  );
+}
+
 /**
  * Service-Worker abmelden + alle Caches leeren + neu laden. Für die Fälle, in
  * denen der PWA-Precache alten Code festhält (Kiosk-Display ohne Tastatur,
@@ -445,6 +453,40 @@ function useTasksPanel(): TasksPanel | null {
     return () => clearInterval(interval);
   }, []);
   return panel;
+}
+
+/**
+ * Slim top strip shown while both Claude accounts are rate-limited: the chat
+ * keeps going on Gemini, but coding turns only draft a plan (server/src/emmy/
+ * model-routing.ts + claude-limit-state.ts). Polls the same /api/system/models
+ * the "Modelle" widget uses.
+ */
+function ClaudeLimitBanner() {
+  const [limit, setLimit] = useState<{ since: string; resetHint: string | null } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const load = () =>
+      api
+        .get<{ claudeLimited: { since: string; resetHint: string | null } | null }>("/api/system/models")
+        .then((s) => {
+          if (alive) setLimit(s.claudeLimited);
+        })
+        .catch(() => undefined);
+    load();
+    const t = setInterval(load, 60_000);
+    return () => {
+      alive = false;
+      clearInterval(t);
+    };
+  }, []);
+  if (!limit) return null;
+  return (
+    <div className="emmy2-claude-limit" role="status">
+      🔴 Claude ist gerade am Limit
+      {limit.resetHint ? ` — voraussichtlich wieder ab ${limit.resetHint}` : ""}. Der Chat läuft
+      solange auf Gemini; Coding-Aufgaben liefern nur einen Plan, die Umsetzung wartet auf Claude.
+    </div>
+  );
 }
 
 export function EmmyChatApp({ onOpenProject }: { onOpenProject?: (projectId: string) => void }) {
@@ -849,6 +891,7 @@ export function EmmyChatApp({ onOpenProject }: { onOpenProject?: (projectId: str
 
   return (
     <div className="emmy2-app" data-view={showCenter ? "center" : "chat"}>
+      <ClaudeLimitBanner />
       <button
         className="emmy2-sidebar-trigger"
         onClick={() => setSidebarOpen(true)}
@@ -1181,35 +1224,14 @@ export function EmmyChatApp({ onOpenProject }: { onOpenProject?: (projectId: str
         />
       )}
       {hostTerminalOpen && (
-        <div
-          className="home-modal-backdrop"
-          onClick={() => {
+        <HostTerminalWindow
+          pendingSend={hostTerminalPending}
+          onPendingSent={() => setHostTerminalPending(null)}
+          onClose={() => {
             setHostTerminalOpen(false);
             setHostTerminalPending(null);
           }}
-        >
-          <div className="emmy2-terminal-panel" onClick={(e) => e.stopPropagation()}>
-            <header className="emmy2-doc-head">
-              <h3>Server-Terminal</h3>
-              <button
-                onClick={() => {
-                  setHostTerminalOpen(false);
-                  setHostTerminalPending(null);
-                }}
-                title="Schließen"
-              >
-                <kbd>[X]</kbd>
-              </button>
-            </header>
-            <div className="emmy2-terminal-body">
-              <TerminalPanel
-                wsPath="/ws/host-terminal"
-                pendingSend={hostTerminalPending}
-                onPendingSent={() => setHostTerminalPending(null)}
-              />
-            </div>
-          </div>
-        </div>
+        />
       )}
       {settingsOpen && (
         <div className="home-modal-backdrop" onClick={() => setSettingsOpen(false)}>
@@ -1366,6 +1388,24 @@ function EmmySidebar({
   onOpenTask: (slug: string) => void;
   onOpenHostTerminal: () => void;
 }) {
+  const [standbyOpen, setStandbyOpen] = useState(false);
+  const [standbyWake, setStandbyWake] = useState("07:00");
+  const [standbyBusy, setStandbyBusy] = useState(false);
+  const [standbyMsg, setStandbyMsg] = useState<string | null>(null);
+
+  const triggerStandby = async () => {
+    setStandbyBusy(true);
+    setStandbyMsg(null);
+    try {
+      await api.post("/api/system/standby", { wake: standbyWake });
+      setStandbyMsg(`Server holt Wartung nach und geht dann in Standby bis ${standbyWake}.`);
+    } catch (err) {
+      setStandbyMsg(err instanceof ApiError ? err.message : "Standby konnte nicht ausgelöst werden.");
+    } finally {
+      setStandbyBusy(false);
+    }
+  };
+
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -1492,7 +1532,46 @@ function EmmySidebar({
             >
               <IconRefresh size={16} />
             </button>
+            <button
+              type="button"
+              className={`emmy2-sidebar-reload emmy2-sidebar-icon-only${standbyOpen ? " is-active" : ""}`}
+              onClick={() => {
+                setStandbyMsg(null);
+                setStandbyOpen((v) => !v);
+              }}
+              title="Server über Nacht in Standby (weckt sich selbst)"
+              aria-label="Standby"
+            >
+              <IconMoon size={16} />
+            </button>
           </section>
+
+          {standbyOpen && (
+            <section className="emmy2-sidebar-section emmy2-standby-panel">
+              <h4>Standby über Nacht</h4>
+              <p className="empty-hint">
+                Der Server holt erst ~30 min Wartung nach (Backups u.&nbsp;a.), geht dann in
+                S3-Standby und weckt sich zur gewählten Uhrzeit selbst wieder.
+              </p>
+              <label className="emmy2-standby-row">
+                <span>Wecken um</span>
+                <input
+                  type="time"
+                  value={standbyWake}
+                  onChange={(e) => setStandbyWake(e.target.value)}
+                />
+              </label>
+              <button
+                type="button"
+                className="emmy2-standby-go"
+                onClick={triggerStandby}
+                disabled={standbyBusy || !/^([01]\d|2[0-3]):[0-5]\d$/.test(standbyWake)}
+              >
+                {standbyBusy ? "…" : `Jetzt in Standby bis ${standbyWake}`}
+              </button>
+              {standbyMsg && <p className="emmy2-standby-msg">{standbyMsg}</p>}
+            </section>
+          )}
         </div>
       </aside>
     </>
@@ -2137,6 +2216,84 @@ function TaskWindow({
  * drag/resize chrome as TopicWindow/CheckWindow; ephemeral (geometry not
  * persisted). The iframe URL comes from GET /api/programs (server config).
  */
+/**
+ * The Server-Terminal as a free-floating, draggable+resizable window — same
+ * chrome as the topic/dashboard windows (emmy2-topicwin), so it can be shoved
+ * aside while you keep chatting instead of a centre-stage modal that blocks
+ * everything behind a backdrop. Geometry is ephemeral (not persisted), like
+ * DashboardWindow. The terminal's own status bar (connect / "Neu starten" /
+ * paste) lives inside TerminalPanel; this frame only adds the title and drag.
+ */
+function HostTerminalWindow({
+  pendingSend,
+  onPendingSent,
+  onClose,
+}: {
+  pendingSend: string | null;
+  onPendingSent: () => void;
+  onClose: () => void;
+}) {
+  const [dragging, setDragging] = useState(false);
+  const [geo, setGeo] = useState(() => ({
+    x: Math.max(16, Math.round(window.innerWidth / 2 - Math.min(450, window.innerWidth * 0.46))),
+    y: Math.max(16, Math.round(window.innerHeight / 2 - Math.min(280, window.innerHeight * 0.42))),
+    w: Math.min(900, Math.round(window.innerWidth * 0.92)),
+    h: Math.min(560, Math.round(window.innerHeight * 0.84)),
+  }));
+
+  const start = (mode: "move" | "resize") => (e: React.PointerEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const sx = e.clientX;
+    const sy = e.clientY;
+    const { x: ox, y: oy, w: ow, h: oh } = geo;
+    document.body.style.userSelect = "none";
+    setDragging(true); // let pointer events pass over the terminal during drag
+    const onMove = (ev: PointerEvent) => {
+      ev.preventDefault();
+      const dx = ev.clientX - sx;
+      const dy = ev.clientY - sy;
+      if (mode === "move") {
+        setGeo((gg) => ({
+          ...gg,
+          x: Math.max(0, Math.min(window.innerWidth - 80, ox + dx)),
+          y: Math.max(0, Math.min(window.innerHeight - 40, oy + dy)),
+        }));
+      } else {
+        setGeo((gg) => ({ ...gg, w: Math.max(420, ow + dx), h: Math.max(260, oh + dy) }));
+      }
+    };
+    const onUp = () => {
+      document.body.style.userSelect = "";
+      setDragging(false);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
+  return (
+    <div
+      className="emmy2-topicwin emmy2-termwin"
+      style={{ left: geo.x, top: geo.y, width: geo.w, height: geo.h, zIndex: 60 }}
+    >
+      <header className="emmy2-topicwin-head" onPointerDown={start("move")}>
+        <span className="emmy2-topicwin-title">
+          <IconTerminal size={13} /> Server-Terminal
+        </span>
+        <button onClick={onClose} title="Schließen">
+          <IconX size={14} />
+        </button>
+      </header>
+      <div className="emmy2-termwin-body" style={{ pointerEvents: dragging ? "none" : "auto" }}>
+        <TerminalPanel wsPath="/ws/host-terminal" pendingSend={pendingSend} onPendingSent={onPendingSent} />
+      </div>
+      <div className="emmy2-topicwin-resize" onPointerDown={start("resize")} />
+    </div>
+  );
+}
+
 function DashboardWindow({ id, onClose }: { id: ProgramId; onClose: () => void }) {
   const [meta, setMeta] = useState<ProgramMeta | null>(null);
   const [metaError, setMetaError] = useState(false);

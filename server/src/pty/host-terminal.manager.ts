@@ -78,6 +78,21 @@ function resolveHostCwd(): string {
   return "/";
 }
 
+/** Whether the host terminal currently has a browser client attached. */
+export function hostSessionHasClients(): boolean {
+  return session?.isAlive === true && session.hasAttachedClients;
+}
+
+/**
+ * Kills the host shell and clears the singleton so the next connection
+ * spawns a fresh one — the "Neu starten" escape hatch for a wedged host
+ * terminal, mirroring evictSession() for project terminals.
+ */
+export function evictHostSession(): void {
+  session?.kill();
+  session = undefined;
+}
+
 export function getOrCreateHostSession(): PtySession {
   if (session?.isAlive) return session;
 

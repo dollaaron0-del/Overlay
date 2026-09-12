@@ -1,5 +1,10 @@
 import { Router } from "express";
-import { runRecurringTasksTick, runResearchDueChecksTick, runStalledResearchWatchdogTick } from "./emmy-scheduler.js";
+import {
+  runRecurringTasksTick,
+  runResearchDueChecksTick,
+  runStalledResearchWatchdogTick,
+  runClaudeLimitResumeTick,
+} from "./emmy-scheduler.js";
 import { listChats } from "./emmy-store.js";
 import { publishEmmyChats } from "./emmy-bus.js";
 
@@ -14,15 +19,17 @@ emmySchedulerRouter.post("/run-now", async (_req, res) => {
     const recurring = await runRecurringTasksTick();
     const researchDueChecks = await runResearchDueChecksTick();
     const researchWatchdog = await runStalledResearchWatchdogTick();
+    const claudeLimitResume = await runClaudeLimitResumeTick();
     if (
       recurring.triggered.length > 0 ||
       researchDueChecks.triggered.length > 0 ||
       researchWatchdog.redispatched.length > 0 ||
-      researchWatchdog.gaveUp.length > 0
+      researchWatchdog.gaveUp.length > 0 ||
+      claudeLimitResume.resumed.length > 0
     ) {
       publishEmmyChats(await listChats());
     }
-    res.json({ recurring, researchDueChecks, researchWatchdog });
+    res.json({ recurring, researchDueChecks, researchWatchdog, claudeLimitResume });
   } catch (err) {
     res.status(500).json({ error: "scheduler_tick_failed", message: (err as Error).message });
   }

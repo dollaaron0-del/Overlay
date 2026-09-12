@@ -127,6 +127,33 @@ test("removing an unknown client changes nothing", () => {
   }
 });
 
+// The auto-update check keys deploy deferral on "is a client attached right
+// now", not "does a pty exist" — a disconnected-but-alive session must not
+// hold an update back (see hasConnectedClients / check-and-update.sh).
+test("a fresh session has no attached clients", () => {
+  const session = newSession();
+  try {
+    assert.equal(session.hasAttachedClients, false);
+  } finally {
+    session.kill();
+  }
+});
+
+test("addClient/removeClient track attachment independently of resize", () => {
+  const session = newSession();
+  try {
+    session.addClient("tab-1");
+    assert.equal(session.hasAttachedClients, true, "attached before any resize was sent");
+    session.addClient("tab-2");
+    session.removeClient("tab-1");
+    assert.equal(session.hasAttachedClients, true, "second tab still attached");
+    session.removeClient("tab-2");
+    assert.equal(session.hasAttachedClients, false, "last client gone");
+  } finally {
+    session.kill();
+  }
+});
+
 // Spying on the underlying pty's write() (rather than reading back output)
 // sidesteps the master side's own tty echo: `cat` doesn't reconfigure the
 // pty out of cooked/echo mode, so the kernel driver echoes raw ESC bytes

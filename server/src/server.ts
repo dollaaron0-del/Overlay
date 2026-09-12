@@ -24,9 +24,11 @@ import { agentDecisionsInboundRouter } from "./agent-decisions/agent-decisions-i
 import { emmySchedulerRouter } from "./emmy/emmy-scheduler.routes.js";
 import { programsRouter } from "./programs/programs.routes.js";
 import { vaultRouter } from "./vault/vault.routes.js";
+import { pdfRouter } from "./pdf/pdf.routes.js";
 import { programsProxyMiddleware } from "./programs/programs.proxy.js";
 import { apiRateLimiter } from "./rate-limit.js";
-import { hasActiveSessions } from "./pty/pty.manager.js";
+import { hasConnectedClients } from "./pty/pty.manager.js";
+import { hostSessionHasClients } from "./pty/host-terminal.manager.js";
 
 // Idea-chat attachments (documents/photos) arrive as base64 JSON (~33%
 // larger than the raw file) — a request can carry several files at once, so
@@ -124,9 +126,11 @@ export function createApp() {
   // over localhost, as root, before it restarts this very process. Without
   // this, every auto-update kills every open project terminal (and any
   // `claude` process running inside it) the moment new commits land, no
-  // matter how frequently that happens.
+  // matter how frequently that happens. `true` means a browser client is
+  // attached to a project *or* the host terminal right now; a disconnected
+  // pty that is merely still alive does not count (see hasConnectedClients).
   app.get("/api/health/terminals", (_req, res) => {
-    res.json({ activeSessions: hasActiveSessions() });
+    res.json({ activeSessions: hasConnectedClients() || hostSessionHasClients() });
   });
 
   // Own, larger body-size limit for idea-chat attachments — must be
@@ -198,6 +202,7 @@ export function createApp() {
   protectedApi.use("/agent-decisions", agentDecisionsRouter);
   protectedApi.use("/programs", programsRouter);
   protectedApi.use("/vault", vaultRouter);
+  protectedApi.use("/pdf", pdfRouter);
   app.use("/api", protectedApi);
 
   if (config.isProduction) {

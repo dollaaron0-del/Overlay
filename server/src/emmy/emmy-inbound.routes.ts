@@ -10,6 +10,7 @@ import { MIN_RESEARCH_FLOOR_MINUTES } from "./emmy-categorize.js";
 import { config } from "../config.js";
 import { buildEmmyTurnMessage, sessionKeyFor, turnModelFor } from "./emmy-turn-message.js";
 import { sendEmmyHookTurn } from "../openclaw/openclaw-webhook.js";
+import { noteAnsweredModel } from "./claude-limit-state.js";
 import { renderMarkdownToPdf, pdfFilenameFor } from "./emmy-pdf.js";
 import { saveGeneratedAttachment } from "./emmy-attachments.js";
 
@@ -61,6 +62,12 @@ const inboundSchema = z
      * line. Optional: a turn that omits it just leaves the previous value.
      */
     model: z.string().min(1).max(120).optional(),
+    /**
+     * Set when this turn had to switch off Claude because a usage limit hit and
+     * the error named a reset time ("14:30", "in 2h"). Drives the "Claude am
+     * Limit — frei ca. …" banner. See claude-limit-state.ts.
+     */
+    claudeResetHint: z.string().max(200).optional(),
     /** Her own correction of Overlay's automatic categorization; ignored once Aaron picked one. */
     category: z.enum(["instant", "research", "recurring"]).optional(),
     dueAt: z.string().datetime().optional(),
@@ -114,7 +121,13 @@ emmyInboundRouter.post("/", async (req, res) => {
     needsClarification,
     interim,
     sourceBound,
+    claudeResetHint,
   } = parsed.data;
+
+  // Feeds the Claude-limit detector: which model actually answered vs. which
+  // one the dispatch asked for (claude-limit-state.ts). Any reply that carries
+  // a model id counts — interim posts included.
+  if (model) await noteAnsweredModel(chatId, model, claudeResetHint);
   // Both needsClarification and interim mean "this text reply doesn't
   // conclude the research-gathering phase" — a question and a substantial
   // progress post are different in kind but the same in that regard. Kept as

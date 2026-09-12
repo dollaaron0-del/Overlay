@@ -33,6 +33,13 @@ export interface TerminalSocket {
   status: ConnectionStatus;
   /** Force an immediate reconnect — backs the status bar's "Neu verbinden". */
   reconnect: () => void;
+  /**
+   * Ask the server to kill this session's pty and drop it, then let the
+   * socket reconnect onto a fresh one — backs the status bar's "Neu
+   * starten", for when a process inside the terminal has wedged and
+   * reconnecting alone would just re-attach to the same stuck pty.
+   */
+  killAndRestart: () => void;
 }
 
 export function useTerminalSocket(
@@ -46,6 +53,13 @@ export function useTerminalSocket(
   const reconnect = useCallback(() => {
     setStatus("connecting");
     socketRef.current?.reconnectNow();
+  }, []);
+
+  const killAndRestart = useCallback(() => {
+    setStatus("connecting");
+    // Server kills the pty, evicts it, and closes the socket (4200); the
+    // ReconnectingSocket's own backoff then reconnects onto a fresh session.
+    socketRef.current?.send({ type: "kill" });
   }, []);
 
   useEffect(() => {
@@ -111,5 +125,5 @@ export function useTerminalSocket(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wsPath, terminal]);
 
-  return { status, reconnect };
+  return { status, reconnect, killAndRestart };
 }

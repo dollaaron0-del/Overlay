@@ -192,6 +192,8 @@ export async function updateChat(
     researchStallRetries?: number;
     /** Only set by the stalled-research watchdog (emmy-scheduler.ts). */
     researchStallNudgedAt?: string;
+    /** Set to pause a task on a Claude-limit, `null` to clear it on resume (see emmy-scheduler.ts runClaudeLimitResumeTick). */
+    claudeLimitPausedAt?: string | null;
   } & EmmyCategoryPatch,
 ): Promise<EmmyChat | undefined> {
   return mutateStore((store) => {

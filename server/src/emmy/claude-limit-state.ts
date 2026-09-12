@@ -1,0 +1,155 @@
+import { readFile, writeFile, mkdir } from "node:fs/promises";
+import path from "node:path";
+import { isClaudeModelId } from "./model-routing.js";
+
+/**
+ * Tracks whether Claude (both subscription accounts) is currently rate-limited,
+ * so the Overlay chat can say so out loud instead of silently degrading to
+ * Gemini for everything.
+ *
+ * Detection is Overlay-side and needs no extra cooperation from the agent
+ * beyond the model id it already self-reports on /api/emmy/inbound: the
+ * dispatch records which model it *asked* for, the inbound records which model
+ * *answered*. Asked-for-Claude + answered-on-Gemini == Claude was limited at
+ * that moment. A later turn that asks for and gets Claude clears it.
+ *
+ * The state auto-expires (resetHint time if the agent supplied one, otherwise a
+ * default TTL) so conversation turns — which reroute straight to Gemini while
+ * limited and would otherwise never probe Claude again — eventually retry and
+ * self-heal.
+ */
+
+const FILE = path.join(process.cwd(), "data", "claude-limit.json");
+const DEFAULT_TTL_MS = 60 * 60 * 1000;
+const MAX_TTL_MS = 8 * 60 * 60 * 1000;
+
+export interface ClaudeLimitState {
+  limited: boolean;
+  /** ISO timestamp the limit was first detected, or null. */
+  since: string | null;
+  /** Free-text reset hint the agent passed through from the rate-limit error, or null. */
+  resetHint: string | null;
+  /** ISO timestamp this state stops being trusted and a fresh probe is allowed. */
+  expiresAt: string | null;
+}
+
+const CLEAR: ClaudeLimitState = { limited: false, since: null, resetHint: null, expiresAt: null };
+let state: ClaudeLimitState = { ...CLEAR };
+
+// chatId -> model id the dispatch asked the gateway for (in-memory: only turns
+// this process started are ever correlated, same as emmy-activity.ts).
+const asked = new Map<string, string | undefined>();
+
+let loaded = false;
+async function ensureLoaded(): Promise<void> {
+  if (loaded) return;
+  loaded = true;
+  try {
+    const parsed = JSON.parse(await readFile(FILE, "utf8")) as Partial<ClaudeLimitState>;
+    if (parsed && typeof parsed.limited === "boolean") {
+      state = {
+        limited: parsed.limited,
+        since: typeof parsed.since === "string" ? parsed.since : null,
+        resetHint: typeof parsed.resetHint === "string" ? parsed.resetHint : null,
+        expiresAt: typeof parsed.expiresAt === "string" ? parsed.expiresAt : null,
+      };
+    }
+  } catch {
+    /* missing/unreadable — starts clear */
+  }
+}
+
+async function persist(): Promise<void> {
+  try {
+    await mkdir(path.dirname(FILE), { recursive: true });
+    await writeFile(FILE, JSON.stringify(state, null, 2) + "\n", "utf8");
+  } catch {
+    /* best-effort: the banner is not worth failing a turn over */
+  }
+}
+
+/** Rough parse of an agent-supplied reset hint ("14:30", "in 2h", "resets in 45 minutes") into an absolute expiry. */
+function expiryFromHint(hint: string | undefined): number {
+  const now = Date.now();
+  if (!hint) return now + DEFAULT_TTL_MS;
+  const h = hint.toLowerCase();
+
+  const rel = h.match(/(\d+)\s*(min|minute|minuten|m\b|h\b|hour|hours|stunde|stunden)/);
+  if (rel) {
+    const n = Number(rel[1]);
+    const unit = rel[2];
+    const ms = /^m(in)?/.test(unit) || unit.startsWith("minute") || unit.startsWith("minuten") ? n * 60_000 : n * 3_600_000;
+    return Math.min(now + Math.max(ms, 60_000) + 60_000, now + MAX_TTL_MS);
+  }
+
+  const clock = h.match(/\b(\d{1,2}):(\d{2})\b/);
+  if (clock) {
+    const target = new Date();
+    target.setHours(Number(clock[1]), Number(clock[2]), 0, 0);
+    let t = target.getTime();
+    if (t <= now) t += 24 * 3_600_000; // already passed today -> tomorrow
+    return Math.min(t + 60_000, now + MAX_TTL_MS);
+  }
+
+  return now + DEFAULT_TTL_MS;
+}
+
+/** Called by the dispatch right after it hands a general/instant turn to the gateway. */
+export async function noteTurnDispatched(chatId: string, requestedModelId: string | undefined): Promise<void> {
+  await ensureLoaded();
+  asked.set(chatId, requestedModelId);
+}
+
+/**
+ * Called from /api/emmy/inbound when a turn reports its answering model. Updates
+ * the Claude-limit state from the asked-vs-answered comparison.
+ */
+export async function noteAnsweredModel(
+  chatId: string,
+  answeredModelId: string | undefined,
+  resetHint?: string,
+): Promise<void> {
+  await ensureLoaded();
+  const requested = asked.get(chatId);
+  asked.delete(chatId);
+  if (!answeredModelId) return;
+
+  const askedClaude = isClaudeModelId(requested);
+  const gotClaude = isClaudeModelId(answeredModelId);
+
+  if (askedClaude && !gotClaude) {
+    const now = new Date();
+    state = {
+      limited: true,
+      since: state.limited && state.since ? state.since : now.toISOString(),
+      resetHint: resetHint ?? state.resetHint,
+      expiresAt: new Date(expiryFromHint(resetHint ?? state.resetHint ?? undefined)).toISOString(),
+    };
+    await persist();
+    return;
+  }
+
+  if (gotClaude && state.limited) {
+    state = { ...CLEAR };
+    await persist();
+  }
+}
+
+/** Current state, with auto-expiry applied. Safe to call often (cached in memory). */
+export async function getClaudeLimit(): Promise<ClaudeLimitState> {
+  await ensureLoaded();
+  if (state.limited && state.expiresAt && Date.parse(state.expiresAt) <= Date.now()) {
+    state = { ...CLEAR };
+    void persist();
+  }
+  return state;
+}
+
+/** Sync view for hot paths that have already awaited getClaudeLimit()/ensureLoaded() this request. */
+export function getClaudeLimitSync(): ClaudeLimitState {
+  if (state.limited && state.expiresAt && Date.parse(state.expiresAt) <= Date.now()) {
+    state = { ...CLEAR };
+    void persist();
+  }
+  return state;
+}

@@ -15,6 +15,15 @@ export class PtySession {
   private exited = false;
   /** Viewport last reported by each attached client, keyed by connection. */
   private readonly clientSizes = new Map<string, { cols: number; rows: number }>();
+  /**
+   * Connection ids of the browser clients currently attached. Distinct from
+   * clientSizes because a client counts as attached the moment its socket
+   * opens, before it has sent its first `resize`. Read by the auto-update
+   * check (via the managers) so a deploy is deferred only while someone is
+   * actually looking at a terminal — a pty with no client outlives the
+   * disconnect by design (see pty.ws.ts) but must not hold back an update.
+   */
+  private readonly attachedClients = new Set<string>();
   private cols = INITIAL_COLS;
   private rows = INITIAL_ROWS;
 
@@ -43,6 +52,16 @@ export class PtySession {
 
   get isAlive(): boolean {
     return !this.exited;
+  }
+
+  /** Registers a newly attached browser client. */
+  addClient(clientId: string): void {
+    this.attachedClients.add(clientId);
+  }
+
+  /** Whether at least one browser client is attached right now. */
+  get hasAttachedClients(): boolean {
+    return this.attachedClients.size > 0;
   }
 
   write(data: string): void {
@@ -109,6 +128,7 @@ export class PtySession {
 
   /** Drops a disconnected client and falls back to whoever reported last. */
   removeClient(clientId: string): void {
+    this.attachedClients.delete(clientId);
     if (this.clientSizes.delete(clientId)) this.applyActiveClientSize();
   }
 

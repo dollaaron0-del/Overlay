@@ -350,7 +350,21 @@ export function TerminalPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const { status, reconnect } = useTerminalSocket(wsPath, terminal, sendPasteRef);
+  const { status, reconnect, killAndRestart } = useTerminalSocket(wsPath, terminal, sendPasteRef);
+
+  // A wedged session often still shows "Verbunden" (the socket is fine, the
+  // process inside isn't), so this stays available in every state. It kills
+  // a running process, hence the confirm.
+  const confirmKillAndRestart = () => {
+    if (
+      window.confirm(
+        "Terminal-Sitzung beenden und neu starten? Ein laufender Prozess (z. B. die Claude-CLI) wird dabei abgebrochen.",
+      )
+    ) {
+      killAndRestart();
+      terminal?.focus();
+    }
+  };
 
   // Fill the prompt with a command handed over from the chat, once connected.
   // Trailing newline stripped so it never auto-runs — Aaron reviews and hits
@@ -393,6 +407,13 @@ export function TerminalPanel({
             Neu verbinden
           </button>
         )}
+        <button
+          type="button"
+          className="terminal-status-action terminal-status-action--danger"
+          onClick={confirmKillAndRestart}
+        >
+          Neu starten
+        </button>
         <button type="button" className="terminal-paste-button" onClick={() => setPasteBoxOpen(true)}>
           Einfügen
         </button>

@@ -10,17 +10,33 @@ import { PtySession } from "./pty.session.js";
 const sessions = new Map<string, PtySession>();
 
 /**
- * Whether any project terminal currently has a live pty. Exposed so the
- * root-run auto-update check (deploy/check-and-update.sh) can defer
- * restarting this process while someone is mid-session instead of always
- * killing every open terminal — see the comment above about `--continue`
- * for why that used to be the only mitigation.
+ * Whether any project terminal currently has a browser client attached.
+ * Exposed (together with the host terminal, see host-terminal.manager.ts) so
+ * the root-run auto-update check (deploy/check-and-update.sh) defers
+ * restarting this process only while someone is actually connected to a
+ * terminal — not merely because a pty exists. A pty deliberately outlives a
+ * disconnect (see pty.ws.ts) so reopening a project resumes it; keying the
+ * deploy deferral on that would have blocked every update for the ~hour-long
+ * MAX_DEFERS window even with nobody watching.
  */
-export function hasActiveSessions(): boolean {
+export function hasConnectedClients(): boolean {
   for (const session of sessions.values()) {
-    if (session.isAlive) return true;
+    if (session.isAlive && session.hasAttachedClients) return true;
   }
   return false;
+}
+
+/**
+ * Kills a project's pty and drops it from the map so the next connection
+ * spawns a fresh one. Backs the terminal's "Neu starten" button for a
+ * session whose process (typically the claude CLI) has wedged — reconnecting
+ * alone would just re-attach to the same stuck pty.
+ */
+export function evictSession(projectId: string): void {
+  const session = sessions.get(projectId);
+  if (!session) return;
+  sessions.delete(projectId);
+  session.kill();
 }
 
 export function getOrCreateSession(project: Project): PtySession {

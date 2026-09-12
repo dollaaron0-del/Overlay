@@ -1,0 +1,8 @@
+#!/bin/bash
+# PDF from Chat wrapper - easier invocation
+# Usage: ./pdf-from-chat --content "text" --title "Title"
+
+VENV_PYTHON="/opt/overlay/venv-pdf/bin/python3"
+SCRIPT="/opt/overlay/scripts/pdf-from-chat.py"
+
+exec "$VENV_PYTHON" "$SCRIPT" "$@"

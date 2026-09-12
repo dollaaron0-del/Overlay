@@ -33,6 +33,8 @@ import { resolveSafePath, UnsafePathError } from "../files/safe-path.js";
 import { indexMessageForMemory, retrieveMemory, purgeMessagesFromMemory } from "./emmy-memory.js";
 import { buildEmmyTurnMessage, sessionKeyFor, turnModelFor } from "./emmy-turn-message.js";
 import { getModelOverride } from "../system/model-override.js";
+import { resolveChatRouting, type ResolvedChatRouting } from "./model-routing.js";
+import { getClaudeLimit, noteTurnDispatched } from "./claude-limit-state.js";
 import { resetGeneralChat } from "./emmy-conversation-reset.js";
 import { getTasksPanel } from "./tasks-panel.js";
 
@@ -350,6 +352,21 @@ async function spinOffResearchTask(
     sourceBound: task.sourceBound,
     isFirstMessage: true, // spin-off always seeds a brand-new task chat
   });
+  // Same Claude-limit pause as the follow-up path below (emmySendRouter POST
+  // handler) — a freshly spun-off research task shouldn't kick off on a
+  // downgraded fallback model either. runClaudeLimitResumeTick picks it up.
+  if (cls.category === "research" && (await getClaudeLimit()).limited) {
+    const pauseNote = await appendMessage(
+      task.id,
+      "emmy",
+      "Beide Claude-Kontingente sind gerade aufgebraucht. Ich pausiere diese Recherche, statt sie mit einem schwächeren Modell zu Ende zu bringen — sobald wieder Kapazität da ist, mache ich automatisch weiter (Prüfung alle ~15 Minuten).",
+    );
+    publishEmmyMessage(pauseNote);
+    await updateChat(task.id, { status: "in_progress", claudeLimitPausedAt: new Date().toISOString() });
+    await broadcastChats();
+    return inOrigin;
+  }
+
   markWorking(task.id, undefined, undefined, cls.category);
   try {
     await sendEmmyHookTurnWithFallback(
@@ -507,6 +524,51 @@ emmySendRouter.post("/:id/messages", async (req, res) => {
     name: a.originalName,
   }));
   const requestFinalDocument = parsed.data.requestFinalDocument === true;
+
+  // Aaron (2026-09-12): a research task should never quietly finish on a
+  // downgraded fallback model just because both Claude accounts hit their
+  // weekly limit — pause it instead and let emmy-scheduler.ts's
+  // runClaudeLimitResumeTick (~15min cadence, systemd-timer-driven so it
+  // survives an Overlay/gateway restart) pick it back up on Sonnet once the
+  // limit clears. Scoped to the still-gathering phase only: a discussion-
+  // phase follow-up is a live conversation Aaron is waiting on right now, not
+  // a multi-hour deliverable, so it keeps the existing plan-only/degrade path.
+  if (category === "research" && chat.researchPhase !== "discussion" && !chat.claudeLimitPausedAt && (await getClaudeLimit()).limited) {
+    const pauseNote = await appendMessage(
+      chat.id,
+      "emmy",
+      "Beide Claude-Kontingente sind gerade aufgebraucht. Ich pausiere diese Recherche, statt sie mit einem schwächeren Modell zu Ende zu bringen — sobald wieder Kapazität da ist, mache ich automatisch weiter (Prüfung alle ~15 Minuten).",
+    );
+    publishEmmyMessage(pauseNote);
+    await updateChat(chat.id, { status: "in_progress", claudeLimitPausedAt: new Date().toISOString() });
+    await broadcastChats();
+    res.status(201).json(message);
+    return;
+  }
+  // Already paused (Aaron wrote again before it resumed) — don't spam the
+  // same note or waste a dispatch, the resume tick has this covered.
+  if (category === "research" && chat.claudeLimitPausedAt) {
+    res.status(201).json(message);
+    return;
+  }
+
+  // Deterministic model routing for general + "instant" turns; research and
+  // recurring keep their dedicated EMMY_RESEARCH_* / EMMY_RECURRING_* models.
+  // A manual pick in the "Modelle" widget still wins outright (below). See
+  // model-routing.ts. Any error here just falls back to the prior behaviour.
+  const isRoutedTier = category !== "research" && category !== "recurring";
+  let chatRouting: ResolvedChatRouting | null = null;
+  if (isRoutedTier) {
+    try {
+      chatRouting = await resolveChatRouting(
+        { text, isFirstMessage, hasAttachments: attachmentPaths.length > 0 },
+        { claudeLimited: (await getClaudeLimit()).limited },
+      );
+    } catch {
+      chatRouting = null;
+    }
+  }
+
   const prompt = buildEmmyTurnMessage(chat.title, chat.kind, chat.id, text, recentMessages, category, chat.researchPhase, {
     attachmentPaths,
     memoryHits,
@@ -514,6 +576,7 @@ emmySendRouter.post("/:id/messages", async (req, res) => {
     dueAt: chat.dueAt,
     sourceBound: chat.sourceBound,
     isFirstMessage,
+    planOnly: chatRouting?.planOnly === true,
   });
   const name = chat.kind === "task" ? `Overlay-Aufgabe: ${chat.title}` : "Overlay-Chat";
 
@@ -525,27 +588,41 @@ emmySendRouter.post("/:id/messages", async (req, res) => {
   }
 
   // SOFORT PING: UI sieht jetzt sofort „arbeitet daran"
-  markWorking(chat.id, undefined, undefined, category);
+  markWorking(
+    chat.id,
+    chatRouting?.planOnly
+      ? "Claude am Limit — Gemini entwirft einen Plan, Umsetzung wartet auf Claude…"
+      : undefined,
+    undefined,
+    category,
+  );
 
   const turnFallbackModel: (string | undefined) | (string | undefined)[] =
     category === "research" && chat.researchPhase !== "discussion"
       ? [config.EMMY_RESEARCH_FALLBACK_MODEL || undefined, config.EMMY_RESEARCH_FALLBACK_MODEL_2 || undefined]
       : category === "recurring"
         ? config.EMMY_RECURRING_FALLBACK_MODEL || undefined
-        : undefined;
+        : chatRouting
+          ? chatRouting.fallbacks
+          : undefined;
   // Manueller Modell-Override aus dem "Modelle"-Widget (Roadmap 5, Übergang):
   // gilt nur für den normalen Chat, nicht für Recherche/wiederkehrende Checks —
   // die behalten ihre eigenen Modelle. Ist ein Override gesetzt, ersetzt er
   // sowohl das Turn-Modell als auch die Fallback-Kette (Aaron will genau DAS
-  // Modell, kein automatisches Weiterreichen).
+  // Modell, kein automatisches Weiterreichen) und schlägt das Routing.
   const manualOverride =
     category === "research" || category === "recurring" ? null : await getModelOverride();
+  const routedModel =
+    manualOverride ??
+    (chatRouting ? chatRouting.model : turnModelFor(category, chat.researchPhase)) ??
+    undefined;
+  await noteTurnDispatched(chat.id, routedModel);
   try {
     await sendEmmyHookTurnWithFallback(
       sessionKeyFor(chat.id),
       name,
       prompt,
-      manualOverride ?? turnModelFor(category, chat.researchPhase) ?? undefined,
+      routedModel,
       manualOverride ? undefined : turnFallbackModel,
     );
   } catch (err) {

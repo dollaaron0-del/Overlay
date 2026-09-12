@@ -1253,15 +1253,24 @@ ausnahmslos (siehe `server/src/pty/pty.session.ts`). Bevor
 daher den unauthentifizierten, bewusst minimalen Endpunkt
 `GET /api/health/terminals` (`{"activeSessions": true|false}`, kein
 Projektname, keine Anzahl) und verschiebt den Deploy um einen Tick, solange
-mindestens eine Session offen ist. Das darf ein sicherheitsrelevantes Update
-(Schritt 7/7 erzwingt eine neue Authelia-Session) aber nicht auf unbestimmte
-Zeit blockieren — deshalb ein Zähler in `/run/overlay-update-defer-count`
-(tmpfs, verschwindet also beim nächsten Boot von selbst), der nach
-`MAX_DEFERS=6` Versuchen (~1 Stunde bei 10-Minuten-Takt) das Update trotz
-offener Terminals erzwingt. Ist der Server selbst nicht erreichbar (Update
-während eines Ausfalls, oder ein noch nicht aktualisierter Server ohne
-diesen Endpunkt), läuft das Update sofort durch — die Prüfung blockiert nie
-länger als ihr `curl --max-time 3`.
+**gerade ein Browser-Client an einem Terminal hängt** — an einem
+Projekt-Terminal oder am Server-Terminal. Ein bloß noch lebendes, aber
+getrenntes pty zählt *nicht* mehr (es überlebt einen Disconnect absichtlich,
+damit Wiederöffnen die Sitzung fortsetzt); früher hat genau das jedes Update
+für das volle Defer-Fenster blockiert, auch wenn niemand zusah. Das darf ein
+sicherheitsrelevantes Update (Schritt 7/7 erzwingt eine neue
+Authelia-Session) trotzdem nicht auf unbestimmte Zeit blockieren — deshalb
+ein Zähler in `/run/overlay-update-defer-count` (tmpfs, verschwindet also
+beim nächsten Boot von selbst), der nach `MAX_DEFERS=72` Versuchen (~12 h
+bei 10-Minuten-Takt) das Update trotz offener Terminals erzwingt. Weil das
+Verschieben jetzt nur greift, während wirklich jemand am Terminal sitzt,
+kann diese Obergrenze großzügig sein. Ist der Server selbst nicht erreichbar
+(Update während eines Ausfalls, oder ein noch nicht aktualisierter Server
+ohne diesen Endpunkt), läuft das Update sofort durch — die Prüfung blockiert
+nie länger als ihr `curl --max-time 3`. Hängt eine Sitzung selbst fest
+(Prozess im Terminal reagiert nicht mehr), bricht der Knopf **„Neu starten"**
+in der Terminal-Statusleiste das pty serverseitig ab und verwirft es; der
+folgende automatische Reconnect landet auf einer frischen Sitzung.
 
 ## 16. Emmy: Wiederkehrende Aufgaben (Recurring Tasks)
 
