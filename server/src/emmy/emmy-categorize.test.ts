@@ -169,3 +169,34 @@ test("an explicit go-ahead still starts research even phrased as a question", ()
   assert.equal(result.category, "research");
   assert.ok(result.dueAt);
 });
+
+test("a complaint about an unwanted research run doesn't start another one", () => {
+  // 2026-09-13 Abend: die Beschwerde selbst enthielt "recherche" und kein
+  // Fragezeichen, hat der Fragen-Guard nicht gegriffen und einen dritten
+  // ungewollten Task-Chat ausgelöst.
+  for (const text of [
+    "Warum machst du schon wieder eine recherche ich habe nie gesagt das du eine starten sollst",
+    "warum startest du ständig neue Was ist los mit dir",
+  ]) {
+    assert.equal(classifyTask(text, MONDAY).category, "instant", text);
+  }
+});
+
+test("a rule statement about when research should trigger doesn't start one itself", () => {
+  // 2026-09-13 22:xx: viertes Mal am selben Tag — diesmal keine Beschwerde
+  // über die Vergangenheit, sondern eine Regel für die Zukunft, die selbst
+  // ein zitiertes "starte eine recherche" enthielt (hätte RESEARCH_GO_AHEAD
+  // sonst mit ausgelöst).
+  const text =
+    "Eine recherche wird erst getrigert wenn ich expliziet sage starte eine recherche dazu und alle fragen beantwortet sind die du brauchst für die Rahmenbedingeungen wie z.B. Länge genaues Thema";
+  assert.equal(classifyTask(text, MONDAY).category, "instant", text);
+});
+
+test("a passive question about whether research is being triggered doesn't start one", () => {
+  // 2026-09-13 22:16: fünftes Mal am selben Tag. Passiv-Konstruktion ("wird
+  // ... getriggert") ohne Fragezeichen — Aaron beobachtet/hinterfragt das
+  // Systemverhalten, gibt keinen Auftrag.
+  for (const text of ["Wird jetzt eine recherche getriggert", "Es passiert immer noch"]) {
+    assert.equal(classifyTask(text, MONDAY).category, "instant", text);
+  }
+});

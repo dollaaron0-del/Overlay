@@ -132,6 +132,52 @@ function isQuestionWithoutGoAhead(normalized: string): boolean {
   return !matchesAny(normalized, RESEARCH_GO_AHEAD);
 }
 
+/**
+ * 2026-09-13 Abend: Aarons Beschwerde über eine ungewollte Recherche
+ * ("Warum machst du schon wieder eine recherche ich habe nie gesagt das du
+ * eine starten sollst") hat selbst das Wort "recherche" enthalten, aber kein
+ * Fragezeichen — der Fragen-Guard griff nicht, also hat die Beschwerde einen
+ * weiteren, dritten Task-Chat ausgelöst. Meta-Kommentare über Emmys eigenes
+ * (Fehl-)Verhalten sind nie ein Recherche-Auftrag, unabhängig von Interpunktion.
+ *
+ * 2026-09-13 22:xx: derselbe Bug ein viertes Mal, diesmal nicht als
+ * Beschwerde über die Vergangenheit, sondern als Regel für die Zukunft
+ * ("Eine recherche wird erst getrigert wenn ich expliziet sage starte eine
+ * recherche dazu und alle fragen beantwortet sind..."). Auch das ist kein
+ * Auftrag, sondern eine Aussage ÜBER das Trigger-Verhalten — inklusive eines
+ * zitierten Beispielsatzes ("starte eine recherche"), der RESEARCH_GO_AHEAD
+ * sonst mit auslösen würde. Zusätzliche Muster für Regel-Aussagen statt
+ * Aufträge.
+ *
+ * 2026-09-13, noch später: fünfter Vorfall am selben Tag ("Wird jetzt eine
+ * recherche getriggert"). Passiv-Konstruktionen mit "getriggert"/"ausgelöst"
+ * sind Aaron, der das Systemverhalten beobachtet/hinterfragt, nie ein
+ * Auftrag — ein echter Auftrag ist immer ein Imperativ ("starte",
+ * "recherchier", "fang an"), nie ein "wird ... getriggert/ausgelöst". Das
+ * ist jetzt der fünfte Fall (Muster-Erkenntnis in memory/
+ * emmy-deep-research-flow.md sah das als Schwelle für einen Umstieg auf
+ * Klassifikation statt Regex vor) — hier trotzdem noch ein gezielter Regex,
+ * weil das Wort "getriggert" in einem echten Auftrag praktisch nie vorkommt.
+ */
+const META_COMPLAINT_HINTS = [
+  /\b(warum|wieso|weshalb) (machst|startest|f(ä|ae)ngst|hast)\b/,
+  /\bnie gesagt\b/,
+  /\bhab(e)? (ich )?nie\b/,
+  /\bschon wieder\b/,
+  /\bst(ä|ae)ndig neue\b/,
+  /\bwas ist los mit dir\b/,
+  /\berst\b.{0,25}\bwenn ich\b/,
+  /\bnur\b.{0,25}\bwenn ich\b/,
+  /\bexplizi\w*\s+sag/,
+  /\bgetrigger/,
+  /\bausgel(ö|oe)st\b/,
+  /\bpassiert (das )?(immer noch|schon wieder)\b/,
+];
+
+function isMetaComplaint(normalized: string): boolean {
+  return matchesAny(normalized, META_COMPLAINT_HINTS);
+}
+
 function matchesAny(text: string, patterns: RegExp[]): boolean {
   return patterns.some((re) => re.test(text));
 }
@@ -281,7 +327,11 @@ export function classifyTask(text: string, now: Date = new Date()): EmmyClassifi
   if (matchesAny(normalized, MONITOR_HINTS)) {
     return { category: "recurring", intervalHours: DEFAULT_INTERVAL_HOURS };
   }
-  if (matchesAny(normalized, RESEARCH_HINTS) && !isQuestionWithoutGoAhead(normalized)) {
+  if (
+    matchesAny(normalized, RESEARCH_HINTS) &&
+    !isQuestionWithoutGoAhead(normalized) &&
+    !isMetaComplaint(normalized)
+  ) {
     const due = detectDueAt(normalized, now) ?? new Date(now.getTime() + DEFAULT_RESEARCH_WINDOW_HOURS * 3_600_000);
     return { category: "research", dueAt: due.toISOString() };
   }
