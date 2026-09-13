@@ -39,10 +39,12 @@ export async function handlePtyConnection(ws: WebSocket, projectId: string): Pro
 /**
  * The host terminal has no owning project to look up and no sandbox to fail
  * to build — getOrCreateHostSession() spawns a plain shell, so unlike
- * handlePtyConnection above there is nothing here that can throw.
+ * handlePtyConnection above there is nothing here that can throw. `id`
+ * identifies which of possibly several open host terminal windows this
+ * connection belongs to (see host-terminal.manager.ts).
  */
-export function handleHostPtyConnection(ws: WebSocket): void {
-  attachPtySession(ws, getOrCreateHostSession(), evictHostSession);
+export function handleHostPtyConnection(ws: WebSocket, id: string): void {
+  attachPtySession(ws, getOrCreateHostSession(id), () => evictHostSession(id));
 }
 
 /**

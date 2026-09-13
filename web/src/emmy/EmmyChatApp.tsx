@@ -18,7 +18,6 @@ import { formatTimestamp } from "../format";
 import { renderMiniMarkdown } from "./miniMarkdown";
 import { defaultProjectIcon } from "../os/project-icon";
 import { SystemStatsWidget } from "../os/widgets/SystemStatsWidget";
-import { ModelStatusWidget } from "../os/widgets/ModelStatusWidget";
 import { BackupWidget } from "../os/widgets/BackupWidget";
 import { TerminalPanel } from "../terminal/TerminalPanel";
 import { SettingsApp } from "../settings/SettingsApp";
@@ -333,6 +332,24 @@ function IconX(props: { size?: number }) {
   );
 }
 
+function IconEye(props: { size?: number }) {
+  return (
+    <Icon {...props}>
+      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+      <circle cx="12" cy="12" r="3" />
+    </Icon>
+  );
+}
+
+function IconEyeOff(props: { size?: number }) {
+  return (
+    <Icon {...props}>
+      <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" />
+      <line x1="1" y1="1" x2="23" y2="23" />
+    </Icon>
+  );
+}
+
 function IconChevronDown(props: { size?: number }) {
   return (
     <Icon {...props}>
@@ -506,14 +523,28 @@ export function EmmyChatApp({ onOpenProject }: { onOpenProject?: (projectId: str
   const [now, setNow] = useState(() => Date.now());
   const [openDocument, setOpenDocument] = useState<{ message: EmmyMessage; chatTitle: string } | null>(null);
   const [projectPickerRequest, setProjectPickerRequest] = useState<{ text: string; heading: string } | null>(null);
-  const [hostTerminalOpen, setHostTerminalOpen] = useState(false);
-  // A command from a chat bubble waiting to be dropped onto the terminal's
-  // prompt line once the modal's socket connects.
-  const [hostTerminalPending, setHostTerminalPending] = useState<string | null>(null);
-  const runInTerminal = (command: string) => {
-    setHostTerminalPending(command);
-    setHostTerminalOpen(true);
+  // Zero or more free-floating host terminal windows — Aaron can open
+  // several at once (each gets its own id/shell, see
+  // host-terminal.manager.ts on the server), one per click on the terminal
+  // icon or on "In Terminal ausführen" in a chat bubble.
+  const [hostTerminals, setHostTerminals] = useState<{ id: string; pendingSend: string | null; cascade: number }[]>(
+    [],
+  );
+  const hostTerminalCascadeRef = useRef(0);
+  const openHostTerminal = (pendingSend: string | null = null) => {
+    const id = crypto.randomUUID();
+    const cascade = hostTerminalCascadeRef.current++;
+    setHostTerminals((ts) => [...ts, { id, pendingSend, cascade }]);
   };
+  const closeHostTerminal = (id: string) => {
+    setHostTerminals((ts) => ts.filter((t) => t.id !== id));
+  };
+  const clearHostTerminalPending = (id: string) => {
+    setHostTerminals((ts) => ts.map((t) => (t.id === id ? { ...t, pendingSend: null } : t)));
+  };
+  // A command from a chat bubble always opens a fresh terminal window rather
+  // than guessing which already-open one Aaron meant it for.
+  const runInTerminal = (command: string) => openHostTerminal(command);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [vaultModalOpen, setVaultModalOpen] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -917,7 +948,7 @@ export function EmmyChatApp({ onOpenProject }: { onOpenProject?: (projectId: str
         }}
         onOpenHostTerminal={() => {
           setSidebarOpen(false);
-          setHostTerminalOpen(true);
+          openHostTerminal();
         }}
       />
       {showCenter && (
@@ -1223,16 +1254,16 @@ export function EmmyChatApp({ onOpenProject }: { onOpenProject?: (projectId: str
           }}
         />
       )}
-      {hostTerminalOpen && (
+      {hostTerminals.map((t) => (
         <HostTerminalWindow
-          pendingSend={hostTerminalPending}
-          onPendingSent={() => setHostTerminalPending(null)}
-          onClose={() => {
-            setHostTerminalOpen(false);
-            setHostTerminalPending(null);
-          }}
+          key={t.id}
+          terminalId={t.id}
+          cascade={t.cascade}
+          pendingSend={t.pendingSend}
+          onPendingSent={() => clearHostTerminalPending(t.id)}
+          onClose={() => closeHostTerminal(t.id)}
         />
-      )}
+      ))}
       {settingsOpen && (
         <div className="home-modal-backdrop" onClick={() => setSettingsOpen(false)}>
           <div className="emmy2-doc-panel" onClick={(e) => e.stopPropagation()}>
@@ -1445,10 +1476,6 @@ function EmmySidebar({
         <div className="emmy2-sidebar-body">
           <section className="emmy2-sidebar-section">
             <SystemStatsWidget />
-          </section>
-
-          <section className="emmy2-sidebar-section">
-            <ModelStatusWidget />
           </section>
 
           <section className="emmy2-sidebar-section">
@@ -1744,6 +1771,7 @@ function MessageBubble({
   // an jede lange Antwort geheftet).
   void onOpenDocument;
   void onImplementInProject;
+  void onOpenTopicWindow;
   return (
     <div className={`emmy2-bubble emmy2-bubble-${message.role}`}>
       {needsClarification && <span className="emmy2-clarify-badge">Rückfrage vor der Recherche</span>}
@@ -1769,11 +1797,6 @@ function MessageBubble({
       })}
       <div className="emmy2-bubble-footer">
         <span className="emmy2-bubble-time">{formatTimestamp(message.at)}</span>
-        {message.role === "emmy" && message.text && onOpenTopicWindow && (
-          <button className="emmy2-bubble-action" onClick={onOpenTopicWindow} title="Als verschiebbares Themen-Fenster öffnen">
-            Themen-Fenster
-          </button>
-        )}
       </div>
     </div>
   );
@@ -2216,34 +2239,55 @@ function TaskWindow({
  * drag/resize chrome as TopicWindow/CheckWindow; ephemeral (geometry not
  * persisted). The iframe URL comes from GET /api/programs (server config).
  */
+// Shared across every HostTerminalWindow instance so whichever one was
+// clicked most recently ends up on top of the others, not just above the
+// rest of the UI — a plain per-window constant can't express that ordering.
+let hostTerminalZCounter = 60;
+
 /**
  * The Server-Terminal as a free-floating, draggable+resizable window — same
  * chrome as the topic/dashboard windows (emmy2-topicwin), so it can be shoved
  * aside while you keep chatting instead of a centre-stage modal that blocks
  * everything behind a backdrop. Geometry is ephemeral (not persisted), like
- * DashboardWindow. The terminal's own status bar (connect / "Neu starten" /
- * paste) lives inside TerminalPanel; this frame only adds the title and drag.
+ * DashboardWindow. This frame only adds the title and drag; TerminalPanel
+ * itself has no chrome of its own.
+ *
+ * More than one of these can be open at once (see the `hostTerminals` array
+ * in the parent) — `terminalId` picks which host shell this window's socket
+ * attaches to (see host-terminal.manager.ts), and `cascade` offsets each
+ * new window's initial position so they don't spawn exactly on top of
+ * each other.
  */
 function HostTerminalWindow({
+  terminalId,
+  cascade,
   pendingSend,
   onPendingSent,
   onClose,
 }: {
+  terminalId: string;
+  cascade: number;
   pendingSend: string | null;
   onPendingSent: () => void;
   onClose: () => void;
 }) {
   const [dragging, setDragging] = useState(false);
-  const [geo, setGeo] = useState(() => ({
-    x: Math.max(16, Math.round(window.innerWidth / 2 - Math.min(450, window.innerWidth * 0.46))),
-    y: Math.max(16, Math.round(window.innerHeight / 2 - Math.min(280, window.innerHeight * 0.42))),
-    w: Math.min(900, Math.round(window.innerWidth * 0.92)),
-    h: Math.min(560, Math.round(window.innerHeight * 0.84)),
-  }));
+  const [z, setZ] = useState(() => ++hostTerminalZCounter);
+  const bringToFront = () => setZ(++hostTerminalZCounter);
+  const [geo, setGeo] = useState(() => {
+    const step = (cascade % 8) * 28;
+    return {
+      x: Math.max(16, Math.round(window.innerWidth / 2 - Math.min(450, window.innerWidth * 0.46)) + step),
+      y: Math.max(16, Math.round(window.innerHeight / 2 - Math.min(280, window.innerHeight * 0.42)) + step),
+      w: Math.min(900, Math.round(window.innerWidth * 0.92)),
+      h: Math.min(560, Math.round(window.innerHeight * 0.84)),
+    };
+  });
 
   const start = (mode: "move" | "resize") => (e: React.PointerEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    bringToFront();
     const sx = e.clientX;
     const sy = e.clientY;
     const { x: ox, y: oy, w: ow, h: oh } = geo;
@@ -2276,7 +2320,8 @@ function HostTerminalWindow({
   return (
     <div
       className="emmy2-topicwin emmy2-termwin"
-      style={{ left: geo.x, top: geo.y, width: geo.w, height: geo.h, zIndex: 60 }}
+      style={{ left: geo.x, top: geo.y, width: geo.w, height: geo.h, zIndex: z }}
+      onPointerDownCapture={bringToFront}
     >
       <header className="emmy2-topicwin-head" onPointerDown={start("move")}>
         <span className="emmy2-topicwin-title">
@@ -2287,7 +2332,7 @@ function HostTerminalWindow({
         </button>
       </header>
       <div className="emmy2-termwin-body" style={{ pointerEvents: dragging ? "none" : "auto" }}>
-        <TerminalPanel wsPath="/ws/host-terminal" pendingSend={pendingSend} onPendingSent={onPendingSent} />
+        <TerminalPanel wsPath={`/ws/host-terminal/${terminalId}`} pendingSend={pendingSend} onPendingSent={onPendingSent} />
       </div>
       <div className="emmy2-topicwin-resize" onPointerDown={start("resize")} />
     </div>
@@ -2449,7 +2494,7 @@ function VaultEntryModal({ onClose }: { onClose: () => void }) {
           </button>
         </header>
         {savedFor ? (
-          <p className="emmy2-vault-done">✅ Gespeichert für „{savedFor}".</p>
+          <p className="emmy2-vault-done">Gespeichert für „{savedFor}".</p>
         ) : (
           <div className="emmy2-vault-form">
             <label>
@@ -2458,7 +2503,6 @@ function VaultEntryModal({ onClose }: { onClose: () => void }) {
                 type="text"
                 value={site}
                 onChange={(e) => setSite(e.target.value)}
-                placeholder="z. B. netflix"
                 autoFocus
               />
             </label>
@@ -2481,7 +2525,7 @@ function VaultEntryModal({ onClose }: { onClose: () => void }) {
                   onClick={() => setShowPassword((v) => !v)}
                   title={showPassword ? "Verbergen" : "Anzeigen"}
                 >
-                  {showPassword ? "🙈" : "👁"}
+                  {showPassword ? <IconEyeOff size={14} /> : <IconEye size={14} />}
                 </button>
               </div>
             </label>

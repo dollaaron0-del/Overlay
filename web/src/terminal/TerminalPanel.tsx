@@ -5,12 +5,6 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import "@xterm/xterm/css/xterm.css";
 import { useTerminalSocket } from "./useTerminalSocket";
 
-const STATUS_LABEL = {
-  connecting: "Verbinde…",
-  connected: "Verbunden",
-  reconnecting: "Verbindung wird wiederhergestellt…",
-};
-
 // xterm renders into its own <canvas>, so it can't pick up the app's CSS
 // custom properties the way the rest of the UI does — the palette has to be
 // handed to it explicitly. These values mirror the design tokens in
@@ -350,21 +344,7 @@ export function TerminalPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const { status, reconnect, killAndRestart } = useTerminalSocket(wsPath, terminal, sendPasteRef);
-
-  // A wedged session often still shows "Verbunden" (the socket is fine, the
-  // process inside isn't), so this stays available in every state. It kills
-  // a running process, hence the confirm.
-  const confirmKillAndRestart = () => {
-    if (
-      window.confirm(
-        "Terminal-Sitzung beenden und neu starten? Ein laufender Prozess (z. B. die Claude-CLI) wird dabei abgebrochen.",
-      )
-    ) {
-      killAndRestart();
-      terminal?.focus();
-    }
-  };
+  const { status } = useTerminalSocket(wsPath, terminal, sendPasteRef);
 
   // Fill the prompt with a command handed over from the chat, once connected.
   // Trailing newline stripped so it never auto-runs — Aaron reviews and hits
@@ -399,25 +379,6 @@ export function TerminalPanel({
 
   return (
     <div className="terminal-panel-wrapper">
-      <div className="terminal-status-bar">
-        <span className={`connection-dot connection-${status}`} />
-        {STATUS_LABEL[status]}
-        {status !== "connected" && (
-          <button type="button" className="terminal-status-action" onClick={reconnect}>
-            Neu verbinden
-          </button>
-        )}
-        <button
-          type="button"
-          className="terminal-status-action terminal-status-action--danger"
-          onClick={confirmKillAndRestart}
-        >
-          Neu starten
-        </button>
-        <button type="button" className="terminal-paste-button" onClick={() => setPasteBoxOpen(true)}>
-          Einfügen
-        </button>
-      </div>
       <div className="terminal-panel" ref={containerRef} />
       {pasteBoxOpen && (
         <div className="terminal-paste-box-backdrop" onClick={cancelPasteBox}>

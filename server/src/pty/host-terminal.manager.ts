@@ -4,14 +4,14 @@ import path from "node:path";
 import { config } from "../config.js";
 import { PtySession } from "./pty.session.js";
 
-// A single, always-on pty onto the host itself — deliberately outside any
-// project's bubblewrap sandbox (see sandbox.ts), so it can run commands that
-// don't belong to one project (systemctl, journalctl, disk usage, ...) next
-// to a project's own terminal. There is only ever one: unlike project
-// sessions there is no id to key on, and one shared shell surviving
-// reconnects (same reasoning as project sessions, see pty.manager.ts) is the
-// whole point.
-let session: PtySession | undefined;
+// Host-onto-itself ptys — deliberately outside any project's bubblewrap
+// sandbox (see sandbox.ts), so they can run commands that don't belong to one
+// project (systemctl, journalctl, disk usage, ...) next to a project's own
+// terminal. Keyed by a client-chosen terminal id so more than one can be open
+// at once (Aaron opening several host terminals side by side); each one
+// surviving reconnects (same reasoning as project sessions, see
+// pty.manager.ts) is still the point — there just isn't only ever one anymore.
+const sessions = new Map<string, PtySession>();
 
 /**
  * Shells that exist purely to *refuse* a login. Spawning one is not an
@@ -78,29 +78,40 @@ function resolveHostCwd(): string {
   return "/";
 }
 
-/** Whether the host terminal currently has a browser client attached. */
+/** Whether any host terminal currently has a browser client attached. */
 export function hostSessionHasClients(): boolean {
-  return session?.isAlive === true && session.hasAttachedClients;
+  for (const session of sessions.values()) {
+    if (session.isAlive && session.hasAttachedClients) return true;
+  }
+  return false;
 }
 
 /**
- * Kills the host shell and clears the singleton so the next connection
- * spawns a fresh one — the "Neu starten" escape hatch for a wedged host
- * terminal, mirroring evictSession() for project terminals.
+ * Kills one host terminal's shell and drops it from the map so the next
+ * connection with that id spawns a fresh one — the "Neu starten" escape
+ * hatch for a wedged host terminal, mirroring evictSession() for project
+ * terminals.
  */
-export function evictHostSession(): void {
-  session?.kill();
-  session = undefined;
+export function evictHostSession(id: string): void {
+  const session = sessions.get(id);
+  if (!session) return;
+  sessions.delete(id);
+  session.kill();
 }
 
-export function getOrCreateHostSession(): PtySession {
-  if (session?.isAlive) return session;
+export function getOrCreateHostSession(id: string): PtySession {
+  const existing = sessions.get(id);
+  if (existing?.isAlive) return existing;
 
   const shell = resolveHostShell();
 
   // Also override the inherited $SHELL: anything the user starts in here
   // (git's editor, sudo, tmux, a script asking "what shell am I in?") would
   // otherwise re-derive the same nologin path this function just rejected.
-  session = new PtySession(shell, [], resolveHostCwd(), { SHELL: shell });
+  const session = new PtySession(shell, [], resolveHostCwd(), { SHELL: shell });
+  sessions.set(id, session);
+  session.onExit(() => {
+    if (sessions.get(id) === session) sessions.delete(id);
+  });
   return session;
 }

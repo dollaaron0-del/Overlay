@@ -2,9 +2,8 @@ import PDFDocument from "pdfkit";
 
 // Renders the same Markdown subset the web client's miniMarkdown.tsx knows
 // about (headings, bold/italic/code, links, lists, blockquotes, code fences,
-// pipe tables, rules) into an actual PDF, so a long or final Emmy reply can
-// land as a real document attachment instead of only living in a clipped
-// in-bubble preview (see EMMY_LONG_REPORT_CHARS).
+// pipe tables, rules) into an actual PDF, so an explicitly requested final
+// Emmy document can land as a real document attachment.
 
 const BODY_FONT = "Helvetica";
 const BODY_BOLD = "Helvetica-Bold";

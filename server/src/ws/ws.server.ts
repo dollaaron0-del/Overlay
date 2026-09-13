@@ -58,7 +58,10 @@ export function attachWebSocketServer(server: HttpServer): WebSocketServer {
       if (segments[1] === "pty" && segments[2]) {
         void handlePtyConnection(ws, segments[2]);
       } else if (segments[1] === "host-terminal") {
-        handleHostPtyConnection(ws);
+        // segments[2] is which host terminal window this is (see
+        // host-terminal.manager.ts) — defaulted for any client that connects
+        // without one, though the frontend always sends its own id now.
+        handleHostPtyConnection(ws, segments[2] ?? "default");
       } else if (segments[1] === "logs" && segments[2]) {
         void handleLogsConnection(ws, segments[2]);
       } else if (segments[1] === "status") {

@@ -181,6 +181,16 @@ button:focus-visible {
   outline-offset: 2px;
 }
 
+/* Kein Formularfeld darf je den Browser-Standard-Fokusring (blau) zeigen —
+   sonst bricht jede Form die dunkle/grüne Palette an genau der Stelle, an
+   der man gerade tippt. */
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--c-accent);
+  outline-offset: 1px;
+}
+
 button.active {
   background: var(--c-accent);
   border-color: var(--c-accent);
@@ -482,72 +492,6 @@ button.active {
   }
 }
 
-.terminal-status-bar {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  padding: var(--space-1) var(--space-2);
-  font-size: var(--fs-xs);
-  color: var(--c-text-2);
-  background: var(--c-surface);
-  border-bottom: 1px solid var(--c-border);
-}
-
-.terminal-status-action {
-  margin-left: var(--space-1);
-  font-size: var(--fs-xs);
-  padding: 2px var(--space-1);
-  color: var(--c-accent-hover);
-  background: transparent;
-  border: 1px solid var(--c-border-strong);
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-}
-
-.terminal-status-action:hover {
-  background: var(--c-surface-2-hover);
-  color: var(--c-text);
-}
-
-.terminal-status-action--danger {
-  color: var(--c-danger);
-}
-
-.terminal-status-action--danger:hover {
-  background: var(--c-danger);
-  color: var(--c-bg);
-}
-
-.connection-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-
-.connection-dot.connection-connected {
-  background: var(--c-success);
-}
-
-.connection-dot.connection-connecting {
-  background: var(--c-warning);
-}
-
-.connection-dot.connection-reconnecting {
-  background: var(--c-danger);
-  animation: pulse 1.2s ease-in-out infinite;
-}
-
-@keyframes pulse {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.35;
-  }
-}
-
 .terminal-panel {
   flex: 1;
   padding: var(--space-2);
@@ -555,11 +499,6 @@ button.active {
   min-height: 0;
   overflow: hidden;
   background: var(--c-bg);
-}
-
-.terminal-paste-button {
-  margin-left: auto;
-  font-size: var(--fs-xs);
 }
 
 .terminal-paste-box-backdrop {
@@ -805,7 +744,6 @@ button.active {
   }
 }
 
-/* The hero tile is wider than one grid column by design — spanning two keeps
 .home-modal-backdrop {
   position: fixed;
   inset: 0;
@@ -1441,7 +1379,7 @@ button.active {
 
 .emmy2-center-input-wrap {
   width: 100%;
-  max-width: min(92vw, 1040px);
+  max-width: min(92vw, 1440px);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1532,7 +1470,7 @@ button.active {
   min-height: 0;
   overflow-y: auto;
   width: 100%;
-  max-width: min(92vw, 1040px);
+  max-width: min(92vw, 1440px);
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
@@ -1773,7 +1711,12 @@ button.active {
 
 .emmy2-bubble p {
   margin: 0 0 var(--space-1);
-  white-space: pre-wrap;
+  /* break-spaces statt pre-wrap: pre-wrap zählt das Leerzeichen an jeder
+     Umbruchstelle noch zur intrinsischen (fit-content-)Breite der Bubble,
+     obwohl es visuell verschluckt wird — bei mehrzeiligem Text wächst die
+     Bubble dadurch sichtbar über den längsten Zeileninhalt hinaus (Aaron
+     12.09., größerer Abstand rechts bei mehrzeiligen Nachrichten). */
+  white-space: break-spaces;
   word-break: break-word;
 }
 
@@ -1847,17 +1790,27 @@ button.active {
   border-right: 2px solid var(--c-text-3);
   border-top: 1px solid #313b57;
   color: var(--c-text);
-  text-align: right;
+  text-align: left;
 }
 
-/* Zeitstempel nur bei Hover (Maus am Display), sonst so ruhig wie möglich. */
+/* Zeitstempel nur bei Hover (Maus am Display), sonst so ruhig wie möglich.
+   max-height/margin bleiben bei 0, solange nicht gehovert — sonst reserviert
+   der unsichtbare Footer trotzdem Platz und die Bubble wirkt unten größer
+   als oben (Aaron 12.09.). */
 .emmy2-center-thread .emmy2-bubble-footer {
-  margin-top: var(--space-1);
+  margin-top: 0;
+  max-height: 0;
   opacity: 0;
-  transition: opacity var(--motion-fast) var(--ease-tactile);
+  overflow: hidden;
+  transition:
+    opacity var(--motion-fast) var(--ease-tactile),
+    max-height var(--motion-fast) var(--ease-tactile),
+    margin-top var(--motion-fast) var(--ease-tactile);
 }
 
 .emmy2-center-thread .emmy2-bubble:hover .emmy2-bubble-footer {
+  margin-top: var(--space-1);
+  max-height: 24px;
   opacity: 0.55;
 }
 
@@ -2386,6 +2339,9 @@ button.active {
 }
 
 .emmy2-vault-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   background: transparent;
   border: 1px solid var(--c-border);
   border-radius: var(--radius-md);
@@ -2398,13 +2354,25 @@ button.active {
 
 .emmy2-vault-save {
   margin-top: var(--space-1);
-  background: var(--c-accent);
-  color: var(--c-on-accent, #fff);
-  border: none;
+  background: var(--c-accent-active);
+  border-color: var(--c-accent-active);
+  color: var(--c-on-solid);
+  border-width: 1px;
+  border-style: solid;
   border-radius: var(--radius-md);
   padding: var(--space-2);
   font-size: var(--fs-sm);
   font-weight: 600;
+}
+
+.emmy2-vault-save:hover:not(:disabled) {
+  background: var(--c-accent);
+  border-color: var(--c-accent);
+}
+
+.emmy2-vault-save:active:not(:disabled) {
+  background: var(--c-accent-active);
+  border-color: var(--c-accent-active);
 }
 
 .emmy2-vault-save:disabled {
@@ -2421,6 +2389,7 @@ button.active {
   padding: var(--space-4) var(--space-3);
   text-align: center;
   font-size: var(--fs-base);
+  color: var(--c-success);
 }
 
 .emmy2-att-image img {
@@ -2522,14 +2491,14 @@ button.active {
   padding: var(--space-3);
   font-size: var(--fs-base);
   font-weight: 600;
-  background: var(--c-accent);
-  border-color: var(--c-accent);
+  background: var(--c-accent-active);
+  border-color: var(--c-accent-active);
   white-space: nowrap;
 }
 
 .emmy2-send:hover:not(:disabled) {
-  background: var(--c-accent-hover);
-  border-color: var(--c-accent-hover);
+  background: var(--c-accent);
+  border-color: var(--c-accent);
 }
 
 .emmy2-send:active:not(:disabled) {
@@ -2751,7 +2720,7 @@ button.active {
   width: min(92vw, 380px);
   display: flex;
   flex-direction: column;
-  background: var(--c-surface);
+  background: color-mix(in srgb, var(--c-accent) 6%, var(--c-surface));
   border-right: 1px solid color-mix(in srgb, var(--c-accent) 28%, var(--c-border));
   box-shadow: var(--shadow-popover);
   transform: translateX(-100%);

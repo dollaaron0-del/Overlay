@@ -1,7 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
 import type { EmmyAttachment } from "@overlay/shared";
-import { EMMY_LONG_REPORT_CHARS } from "@overlay/shared";
 import { getChat, updateChat, appendMessage, listChats, listMessages } from "./emmy-store.js";
 import { publishEmmyMessage, publishEmmyChats } from "./emmy-bus.js";
 import { markWorking, markIdle } from "./emmy-activity.js";
@@ -176,14 +175,14 @@ emmyInboundRouter.post("/", async (req, res) => {
   // she actually delivers the summary (see pendingFinalDocument handling
   // below).
   const isFinalDocument = chat.pendingFinalDocument === true && !nonFinal;
-  // Same "long report" threshold the web UI uses to clip the inline preview
-  // (see EMMY_LONG_REPORT_CHARS) — whenever that preview would kick in, a
-  // real PDF is generated alongside it so the full text is never trapped
-  // behind the clipped bubble, only a click away as an actual document.
-  // Clarifying questions and interim posts are conversation, not reports —
-  // never a PDF.
+  // PDF generation is opt-in only, via an explicit final-document request
+  // (pendingFinalDocument) — long replies used to also auto-attach a PDF
+  // past EMMY_LONG_REPORT_CHARS, but Aaron found that clickable-PDF link
+  // under every long message more annoying than useful (2026-09-12), so
+  // that automatic trigger was dropped. Messages render fully inline
+  // regardless of length (see MessageBubble).
   let attachments: EmmyAttachment[] | undefined;
-  if (!nonFinal && (isFinalDocument || text.length > EMMY_LONG_REPORT_CHARS)) {
+  if (!nonFinal && isFinalDocument) {
     try {
       const pdf = await renderMarkdownToPdf(text, chat.title);
       const filename = pdfFilenameFor(chat.title, new Date().toISOString());

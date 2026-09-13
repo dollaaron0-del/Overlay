@@ -29,6 +29,7 @@ import { programsProxyMiddleware } from "./programs/programs.proxy.js";
 import { apiRateLimiter } from "./rate-limit.js";
 import { hasConnectedClients } from "./pty/pty.manager.js";
 import { hostSessionHasClients } from "./pty/host-terminal.manager.js";
+import { listActivities } from "./emmy/emmy-activity.js";
 
 // Idea-chat attachments (documents/photos) arrive as base64 JSON (~33%
 // larger than the raw file) — a request can carry several files at once, so
@@ -121,16 +122,28 @@ export function createApp() {
     res.json({ status: "ok", uptimeSeconds: Math.floor(process.uptime()) });
   });
 
-  // Also unauthenticated and deliberately minimal (a boolean, nothing that
+  // Also unauthenticated and deliberately minimal (booleans, nothing that
   // identifies which project or how many) — read by deploy/check-and-update.sh
   // over localhost, as root, before it restarts this very process. Without
   // this, every auto-update kills every open project terminal (and any
   // `claude` process running inside it) the moment new commits land, no
-  // matter how frequently that happens. `true` means a browser client is
-  // attached to a project *or* the host terminal right now; a disconnected
-  // pty that is merely still alive does not count (see hasConnectedClients).
+  // matter how frequently that happens. `activeSessions: true` means a
+  // browser client is attached to a project *or* the host terminal right
+  // now; a disconnected pty that is merely still alive does not count (see
+  // hasConnectedClients).
+  //
+  // `emmyBusy: true` covers the other thing an auto-restart silently kills:
+  // an Emmy chat turn in flight. A pm2 restart wipes emmy-activity's
+  // in-memory "arbeitet daran" state with no trace (2026-09-12 — restarting
+  // mid-turn during a scheduled auto-update left a chat with no reply and no
+  // error, indistinguishable from the turn just never having been picked
+  // up). listActivities() is exactly the state that would otherwise vanish
+  // unannounced, so its emptiness is the right signal to gate the restart on.
   app.get("/api/health/terminals", (_req, res) => {
-    res.json({ activeSessions: hasConnectedClients() || hostSessionHasClients() });
+    res.json({
+      activeSessions: hasConnectedClients() || hostSessionHasClients(),
+      emmyBusy: listActivities().length > 0,
+    });
   });
 
   // Own, larger body-size limit for idea-chat attachments — must be
