@@ -25,7 +25,7 @@ import {
   deleteTopicWindow,
 } from "./topic-window-store.js";
 import { listActivities, markWorking, markIdle } from "./emmy-activity.js";
-import { classifyTask, DEFAULT_INTERVAL_HOURS, DEFAULT_RESEARCH_WINDOW_HOURS } from "./emmy-categorize.js";
+import { classifyTask, detectDueAt, DEFAULT_INTERVAL_HOURS, DEFAULT_RESEARCH_WINDOW_HOURS } from "./emmy-categorize.js";
 import type { EmmyCategory, EmmyChat, EmmyMessage, EmmyResearchPhase } from "@overlay/shared";
 import { sendEmmyHookTurnWithFallback } from "../openclaw/openclaw-webhook.js";
 import { saveEmmyAttachments, attachmentsDir } from "./emmy-attachments.js";
@@ -291,34 +291,50 @@ function deriveResearchTaskTitle(text: string): string {
 }
 
 /**
- * Turns a research request typed into a non-research chat into its own task
- * chat: seeds it with Aaron's message, hands the origin chat's recent history
- * to the turn for context ("recherchier das mal" only makes sense with the
- * conversation it followed), kicks off the research turn in the new chat's
- * isolated session, and drops a pointer message into the origin chat.
- * Returns the message as stored in the origin chat (what the POST responds
- * with), or null if the hand-off to OpenClaw failed.
+ * Deterministic (no model call) question asking for the two things Aaron
+ * wants pinned down before any research time gets spent: the concrete goal
+ * and the time budget. He flagged 2026-08-30 and again 2026-09-13 that
+ * research/checks started too eagerly off a keyword match, without either
+ * being confirmed first — see spinOffResearchTask below and
+ * memory/emmy-deep-research-flow.md.
  */
-async function spinOffResearchTask(
-  origin: EmmyChat,
-  text: string,
-  originHistory: EmmyMessage[],
-): Promise<EmmyMessage | null> {
-  const cls = classifyTask(text);
+function buildResearchClarifyingQuestion(title: string, explicitDueLabel: string | null): string {
+  const deadlineLine = explicitDueLabel
+    ? `2. Zeitfenster: ich hab „${explicitDueLabel}“ aus deiner Nachricht rausgelesen — passt das, oder brauchst du mehr/weniger Zeit?`
+    : `2. Wie viel Zeit hab ich dafür? Ohne eine genannte Deadline fang ich nicht mit einem stillen Default an.`;
+  return [
+    `Bevor ich loslege, zwei Eckdaten für „${title}“:`,
+    `1. Was genau soll ich herausfinden — was ist das Ziel, worauf kommt es dir an?`,
+    deadlineLine,
+    `Schreib's kurz hier rein, dann starte ich direkt los.`,
+  ].join("\n");
+}
+
+/**
+ * Turns a research request typed into a non-research chat into its own task
+ * chat: seeds it with Aaron's message, drops a pointer message into the
+ * origin chat, and — instead of dispatching the (hours-long, quota-spending)
+ * research turn right away — asks a deterministic clarifying question for the
+ * goal + time budget and leaves the chat in researchPhase "clarifying". No
+ * turn is sent yet; the actual dispatch happens once Aaron answers in the new
+ * task chat (falls through to the normal per-chat send path below, which
+ * builds the real dueAt from his answer). Returns the message as stored in
+ * the origin chat (what the POST responds with).
+ */
+async function spinOffResearchTask(origin: EmmyChat, text: string): Promise<EmmyMessage | null> {
   const title = deriveResearchTaskTitle(text);
-  const task = await createChat("task", title, { ...cls, categorySource: "auto" });
+  const task = await createChat("task", title, {
+    category: "research",
+    researchPhase: "clarifying",
+    categorySource: "auto",
+  });
 
   const inOrigin = await appendMessage(origin.id, "me", text);
   publishEmmyMessage(inOrigin);
   const seed = await appendMessage(task.id, "me", text);
   publishEmmyMessage(seed);
 
-  const dueLabel = cls.dueAt
-    ? new Date(cls.dueAt).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" })
-    : null;
-  const spinoffNote = `Recherche-Aufgabe „${title}“ läuft in der Seitenleiste${
-    dueLabel ? ` (Zeitfenster bis ${dueLabel})` : ""
-  }.`;
+  const spinoffNote = `Recherche-Aufgabe „${title}“ steht in der Seitenleiste, wartet aber noch auf zwei Eckdaten von dir, bevor sie losläuft.`;
   // In the general chat the pointer note would just be wiped by the reset
   // below, which seeds its own line — so only post it in a task chat origin.
   const isGeneralOrigin = origin.id === GENERAL_CHAT_ID;
@@ -326,9 +342,7 @@ async function spinOffResearchTask(
     const note = await appendMessage(
       origin.id,
       "emmy",
-      `Das läuft ab jetzt als eigene Recherche-Aufgabe „${title}“ in der Seitenleiste${
-        dueLabel ? ` (Zeitfenster bis ${dueLabel})` : ""
-      } — dort siehst du den Fortschritt, und Nachrichten hier unterbrechen sie nicht.`,
+      `Das läuft ab jetzt als eigene Aufgabe „${title}“ in der Seitenleiste — dort frag ich gleich noch kurz nach, bevor ich starte.`,
     );
     publishEmmyMessage(note);
   }
@@ -344,48 +358,12 @@ async function spinOffResearchTask(
     });
   }
 
-  const context = originHistory.slice(-config.EMMY_MEMORY_RECENT_MESSAGES);
-  const memoryHits = await retrieveMemory(text, new Set(context.map((m) => m.id)));
-  const prompt = buildEmmyTurnMessage(task.title, "task", task.id, text, context, cls.category, undefined, {
-    memoryHits,
-    dueAt: cls.dueAt,
-    sourceBound: task.sourceBound,
-    isFirstMessage: true, // spin-off always seeds a brand-new task chat
-  });
-  // Same Claude-limit pause as the follow-up path below (emmySendRouter POST
-  // handler) — a freshly spun-off research task shouldn't kick off on a
-  // downgraded fallback model either. runClaudeLimitResumeTick picks it up.
-  if (cls.category === "research" && (await getClaudeLimit()).limited) {
-    const pauseNote = await appendMessage(
-      task.id,
-      "emmy",
-      "Beide Claude-Kontingente sind gerade aufgebraucht. Ich pausiere diese Recherche, statt sie mit einem schwächeren Modell zu Ende zu bringen — sobald wieder Kapazität da ist, mache ich automatisch weiter (Prüfung alle ~15 Minuten).",
-    );
-    publishEmmyMessage(pauseNote);
-    await updateChat(task.id, { status: "in_progress", claudeLimitPausedAt: new Date().toISOString() });
-    await broadcastChats();
-    return inOrigin;
-  }
-
-  markWorking(task.id, undefined, undefined, cls.category);
-  try {
-    await sendEmmyHookTurnWithFallback(
-      sessionKeyFor(task.id),
-      `Overlay-Aufgabe: ${task.title}`,
-      prompt,
-      turnModelFor(cls.category, undefined) || undefined,
-      cls.category === "research"
-        ? [config.EMMY_RESEARCH_FALLBACK_MODEL || undefined, config.EMMY_RESEARCH_FALLBACK_MODEL_2 || undefined]
-        : undefined,
-    );
-  } catch {
-    markIdle(task.id);
-    return null;
-  }
-  // Turn is out — persist the "running" flag so the sidebar keeps the row
-  // across an Overlay restart / the gap before the first progress ping.
-  // Cleared when the summary lands (emmy-inbound.routes.ts).
-  await updateChat(task.id, { status: "in_progress" });
+  const explicitDue = detectDueAt(text.toLowerCase(), new Date());
+  const explicitDueLabel = explicitDue
+    ? explicitDue.toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" })
+    : null;
+  const question = await appendMessage(task.id, "emmy", buildResearchClarifyingQuestion(title, explicitDueLabel));
+  publishEmmyMessage(question);
   await broadcastChats();
   return inOrigin;
 }
@@ -462,6 +440,25 @@ emmySendRouter.post("/:id/messages", async (req, res) => {
   const freshTaskClassify = chat.kind === "task" && isFirstMessage && chat.categorySource !== "manual" && !!text;
   if (freshTaskClassify) {
     const classification = classifyTask(`${chat.title}\n${text}`);
+    if (classification.category === "research" && attachmentInputs.length === 0) {
+      // Same "ask goal + time budget before spending a turn" gate as
+      // spinOffResearchTask below — a fresh task chat's first message can
+      // classify as research just as easily as a spun-off one. Don't persist
+      // classifyTask's silent default dueAt; wait for Aaron's answer instead.
+      await updateChat(chat.id, { category: "research", researchPhase: "clarifying", categorySource: "auto", dueAt: null });
+      const seeded = await appendMessage(chat.id, "me", text, saved);
+      publishEmmyMessage(seeded);
+      void indexMessageForMemory(seeded, chat.title).catch(() => {});
+      const explicitDue = detectDueAt(text.toLowerCase(), new Date());
+      const explicitDueLabel = explicitDue
+        ? explicitDue.toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" })
+        : null;
+      const question = await appendMessage(chat.id, "emmy", buildResearchClarifyingQuestion(chat.title, explicitDueLabel));
+      publishEmmyMessage(question);
+      await broadcastChats();
+      res.status(201).json(seeded);
+      return;
+    }
     await updateChat(chat.id, { ...classification, categorySource: "auto" });
     category = classification.category;
   }
@@ -484,13 +481,26 @@ emmySendRouter.post("/:id/messages", async (req, res) => {
     !activeResearchHere &&
     classifyTask(text).category === "research"
   ) {
-    const inOrigin = await spinOffResearchTask(chat, text, priorMessages);
+    const inOrigin = await spinOffResearchTask(chat, text);
     if (!inOrigin) {
       res.status(502).json({ error: "openclaw_send_failed", message: "Recherche-Aufgabe konnte nicht gestartet werden" });
       return;
     }
     res.status(201).json(inOrigin);
     return;
+  }
+
+  // Aaron just answered the clarifying question posted above (or by
+  // spinOffResearchTask) — this message supplies the goal + time budget, so
+  // only now does the real (quota-spending, potentially hours-long) research
+  // turn get dispatched, with a real dueAt instead of a silent default.
+  const startingResearchTurn = category === "research" && chat.researchPhase === "clarifying";
+  if (startingResearchTurn) {
+    const explicit = text ? detectDueAt(text.toLowerCase(), new Date()) : undefined;
+    const dueAt = explicit ?? new Date(Date.now() + DEFAULT_RESEARCH_WINDOW_HOURS * 3_600_000);
+    await updateChat(chat.id, { researchPhase: "deep_research", dueAt: dueAt.toISOString() });
+    chat.researchPhase = "deep_research";
+    chat.dueAt = dueAt.toISOString();
   }
 
   // The OpenClaw session for this chat already carries the conversation, so
@@ -501,10 +511,17 @@ emmySendRouter.post("/:id/messages", async (req, res) => {
   // to survive a compaction that just happened. Same for the cross-chat
   // memory search: valuable when a conversation opens, redundant to re-run
   // per follow-up.
-  const recentMessages = isFirstMessage
+  // A research turn starting out of "clarifying" is the first turn ever sent
+  // to this chat's isolated OpenClaw session (spinOffResearchTask/the
+  // fresh-task branch above never dispatched one) even though the chat's own
+  // message list already has entries (the seed request + the clarifying
+  // Q&A) — so it needs the full-context, isFirstMessage treatment regardless
+  // of what isFirstMessage above computed off priorMessages.length.
+  const effectiveIsFirstMessage = startingResearchTurn ? true : isFirstMessage;
+  const recentMessages = effectiveIsFirstMessage
     ? priorMessages.slice(-config.EMMY_MEMORY_RECENT_MESSAGES)
     : priorMessages.slice(-2);
-  const memoryHits = isFirstMessage
+  const memoryHits = effectiveIsFirstMessage
     ? await retrieveMemory(text, new Set(recentMessages.map((m) => m.id)))
     : [];
 
@@ -575,7 +592,7 @@ emmySendRouter.post("/:id/messages", async (req, res) => {
     requestFinalDocument,
     dueAt: chat.dueAt,
     sourceBound: chat.sourceBound,
-    isFirstMessage,
+    isFirstMessage: effectiveIsFirstMessage,
     planOnly: chatRouting?.planOnly === true,
   });
   const name = chat.kind === "task" ? `Overlay-Aufgabe: ${chat.title}` : "Overlay-Chat";

@@ -25,13 +25,19 @@ export type EmmyCategorySource = "auto" | "manual";
 
 /**
  * Only meaningful for `category === "research"`:
- * - "deep_research" (or absent) — she hasn't sent her first full answer yet;
- *   she is still digging in, potentially for hours.
+ * - "clarifying" — spun off / classified as research, but no turn has been
+ *   dispatched yet: Emmy posted a deterministic question asking for the exact
+ *   goal and time budget and is waiting on Aaron's reply before spending any
+ *   model time (see spinOffResearchTask in emmy.routes.ts — Aaron flagged
+ *   2026-08-30 and again 2026-09-13 that research/checks started too eagerly
+ *   without confirming these first).
+ * - "deep_research" (or absent) — the real research turn is running; she
+ *   hasn't sent her first full answer yet, potentially for hours.
  * - "discussion" — her first answer landed. From here she answers from what
  *   she already gathered, doing only short targeted follow-up research when a
  *   question goes somewhere thin, until the final document is requested.
  */
-export type EmmyResearchPhase = "deep_research" | "discussion";
+export type EmmyResearchPhase = "clarifying" | "deep_research" | "discussion";
 
 export interface EmmyAttachment {
   /** Sanitized on-disk filename (timestamp + random suffix + extension) — never the client-supplied name. */

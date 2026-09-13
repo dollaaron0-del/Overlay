@@ -135,6 +135,7 @@ export async function getChat(id: string): Promise<EmmyChat | undefined> {
 export interface EmmyCategoryPatch {
   category?: EmmyCategory;
   categorySource?: EmmyCategorySource;
+  researchPhase?: EmmyResearchPhase;
   dueAt?: string | null;
   intervalHours?: number | null;
   /** Research-only completion mode; see EmmyChat.sourceBound. `null` clears it back to the open-topic default. */

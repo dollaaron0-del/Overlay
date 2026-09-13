@@ -1327,6 +1327,7 @@ function StatusRow({
   kind,
   active,
   ready,
+  waiting,
   onClick,
 }: {
   title: string;
@@ -1334,13 +1335,17 @@ function StatusRow({
   active: boolean;
   /** Research only: summary has landed, waiting for Aaron to read it and mark it done. */
   ready?: boolean;
+  /** Research only: spun off but not started yet — Emmy asked for goal + time budget first, waiting on Aaron's answer. */
+  waiting?: boolean;
   onClick: () => void;
 }) {
   const showReady = !!ready && !active;
+  const showWaiting = !!waiting && !active && !showReady;
   return (
     <button type="button" className="emmy2-status-row" onClick={onClick}>
       <span className="emmy2-status-row-title">{title}</span>
       {showReady && <span className="emmy2-status-row-flag">fertig</span>}
+      {showWaiting && <span className="emmy2-status-row-flag">Rückfrage</span>}
       <span
         className={`emmy2-status-dot emmy2-status-dot--${kind}${active ? " is-active" : ""}${
           showReady ? " is-ready" : ""
@@ -1534,6 +1539,7 @@ function EmmySidebar({
                 kind="research"
                 active={!!activityByChat[c.id]}
                 ready={c.researchPhase === "discussion"}
+                waiting={c.researchPhase === "clarifying"}
                 onClick={() => onOpenCheck(c.id)}
               />
             ))}
@@ -1978,7 +1984,13 @@ function CheckWindow({
   const researchText = finalDoc ? finalDoc.text : emmyReplies.map((m) => m.text).join("\n\n");
   const brief = (messages ?? []).find((m) => m.role === "me");
   const researchPhaseLabel =
-    chat.researchPhase === "discussion" ? "abgeschlossen" : chat.researchPhase === "deep_research" ? "sammelt" : "—";
+    chat.researchPhase === "discussion"
+      ? "abgeschlossen"
+      : chat.researchPhase === "deep_research"
+        ? "sammelt"
+        : chat.researchPhase === "clarifying"
+          ? "wartet auf Rückfrage"
+          : "—";
 
   return (
     <div
