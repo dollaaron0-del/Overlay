@@ -1270,7 +1270,7 @@ export function EmmyChatApp({ onOpenProject }: { onOpenProject?: (projectId: str
             <header className="emmy2-doc-head">
               <h3>Konto</h3>
               <button onClick={() => setSettingsOpen(false)} title="Schließen">
-                <kbd>[X]</kbd>
+                <IconX size={14} />
               </button>
             </header>
             <div className="emmy2-doc-body">
@@ -2611,7 +2611,7 @@ function ProjectPickerModal({
         <header className="emmy2-doc-head">
           <h3>{heading}</h3>
           <button onClick={onClose} title="Schließen">
-            <kbd>[X]</kbd>
+            <IconX size={14} />
           </button>
         </header>
         {error && <p className="emmy2-error">{error}</p>}
@@ -2683,7 +2683,7 @@ function EmmyDocumentViewer({
               Als PDF exportieren
             </button>
             <button onClick={onClose} title="Schließen">
-              <kbd>[X]</kbd>
+              <IconX size={14} />
             </button>
           </div>
         </header>
