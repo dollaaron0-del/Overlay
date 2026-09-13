@@ -2490,7 +2490,7 @@ function VaultEntryModal({ onClose }: { onClose: () => void }) {
         <header className="emmy2-doc-head">
           <h3>Zugangsdaten im Tresor speichern</h3>
           <button onClick={onClose} title="Schließen">
-            <kbd>[X]</kbd>
+            <IconX size={14} />
           </button>
         </header>
         {savedFor ? (
