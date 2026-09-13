@@ -334,29 +334,19 @@ async function spinOffResearchTask(origin: EmmyChat, text: string): Promise<Emmy
   const seed = await appendMessage(task.id, "me", text);
   publishEmmyMessage(seed);
 
-  const spinoffNote = `Recherche-Aufgabe „${title}“ steht in der Seitenleiste, wartet aber noch auf zwei Eckdaten von dir, bevor sie losläuft.`;
-  // In the general chat the pointer note would just be wiped by the reset
-  // below, which seeds its own line — so only post it in a task chat origin.
-  const isGeneralOrigin = origin.id === GENERAL_CHAT_ID;
-  if (!isGeneralOrigin) {
-    const note = await appendMessage(
-      origin.id,
-      "emmy",
-      `Das läuft ab jetzt als eigene Aufgabe „${title}“ in der Seitenleiste — dort frag ich gleich noch kurz nach, bevor ich starte.`,
-    );
-    publishEmmyMessage(note);
-  }
+  // Aaron (2026-09-13): a spin-off must never wipe the origin chat (it used to
+  // archive-and-blank the general chat here, which felt like the whole
+  // conversation just vanished). The origin — general or task — just gets a
+  // pointer note and otherwise keeps its history intact.
+  const note = await appendMessage(
+    origin.id,
+    "emmy",
+    `Das läuft ab jetzt als eigene Aufgabe „${title}“ in der Seitenleiste — dort frag ich gleich noch kurz nach, bevor ich starte.`,
+  );
+  publishEmmyMessage(note);
   await broadcastChats();
   void indexMessageForMemory(inOrigin, origin.title).catch(() => {});
   void indexMessageForMemory(seed, task.title).catch(() => {});
-
-  // Aaron's model: a research spin-off ends the main conversation. Distil it
-  // to memory, archive the transcript, blank the chat (see emmy-conversation-reset).
-  if (isGeneralOrigin) {
-    await resetGeneralChat("spinoff", spinoffNote).catch((err) => {
-      console.error(`[emmy] general-chat reset after spin-off failed: ${(err as Error).message}`);
-    });
-  }
 
   const explicitDue = detectDueAt(text.toLowerCase(), new Date());
   const explicitDueLabel = explicitDue
@@ -414,7 +404,7 @@ emmySendRouter.post("/:id/messages", async (req, res) => {
       res.status(200).json({ ok: true, cleared: false });
       return;
     }
-    const result = await resetGeneralChat("command");
+    const result = await resetGeneralChat();
     res.status(200).json({ ok: true, cleared: result.cleared, messageCount: result.messageCount });
     return;
   }

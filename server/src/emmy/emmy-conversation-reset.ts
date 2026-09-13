@@ -167,10 +167,7 @@ export interface ResetResult {
  * the fresh chat with one short "kept it in mind" line so the reset is visible
  * and reassuring rather than a silent wipe.
  */
-export async function resetGeneralChat(
-  reason: "spinoff" | "command",
-  spinoffNote?: string,
-): Promise<ResetResult> {
+export async function resetGeneralChat(): Promise<ResetResult> {
   const messages = await listMessages(GENERAL_CHAT_ID);
   const content = messages.filter((m) => m.text.trim().length > 0);
   if (content.length === 0) {
@@ -214,9 +211,8 @@ export async function resetGeneralChat(
   // catches up.
   await resetGatewaySession(sessionKeyFor(GENERAL_CHAT_ID), "Overlay-Chat");
 
-  const lead = spinoffNote ? `${spinoffNote.trim()} ` : reason === "spinoff" ? "Das läuft jetzt als eigene Aufgabe. " : "";
   const seedText =
-    `${lead}Die vorherige Unterhaltung (${span}, ${content.length} Nachrichten) ist ` +
+    `Die vorherige Unterhaltung (${span}, ${content.length} Nachrichten) ist ` +
     `${digestStored ? "in meinem Langzeitgedächtnis" : "im Archiv"} — hier fangen wir frisch an.`;
   const seed = await appendMessage(GENERAL_CHAT_ID, "emmy", seedText);
   publishEmmyMessage(seed);

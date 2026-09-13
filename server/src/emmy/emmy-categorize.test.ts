@@ -150,3 +150,22 @@ test("'über Nacht' means done by tomorrow morning, not just sometime tomorrow",
 
   assert.equal(detectDueAt("look at this overnight", MONDAY)!.getHours(), 8);
 });
+
+test("a bare question mentioning research is a discussion, not a directive", () => {
+  // 2026-09-13: Aaron got bitten twice by exactly this — a question that
+  // merely mentions "Recherche" spun off a whole task chat with a
+  // clarifying gate he had no real answer for.
+  for (const text of [
+    "Können wir bevor wir weitermachen die tiefen Recherche kalibrieren?",
+    "Ok hast du das Thema steuern durchdrungen? oder sollten wir eine allgemeinere tiefe Recherche zum Thema Steuern machen?",
+    "Würde es Sinn ergeben, dazu mal eine tiefe Recherche zu machen?",
+  ]) {
+    assert.equal(classifyTask(text, MONDAY).category, "instant", text);
+  }
+});
+
+test("an explicit go-ahead still starts research even phrased as a question", () => {
+  const result = classifyTask("Ja fang mal an und würde es Sinn ergeben, eine tiefe Recherche zu machen?", MONDAY);
+  assert.equal(result.category, "research");
+  assert.ok(result.dueAt);
+});

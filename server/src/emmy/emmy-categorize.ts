@@ -105,6 +105,33 @@ const RESEARCH_HINTS = [
   /\bzusammenfass|\bfass .* zusammen\b/,
 ];
 
+/**
+ * Overrides the question guard below: an explicit go-ahead still starts
+ * research even when the sentence is phrased as a question ("Ja, fang mal
+ * an, würde es Sinn ergeben...?").
+ */
+const RESEARCH_GO_AHEAD = [
+  /\bfang\w*\s*(mal\s*)?an\b/,
+  /\bleg\w*\s*los\b/,
+  /\bstart(e|et|en)?\b/,
+  /^(ja[,.]?\s*)?(mach|recherchier|analysier|untersuch|vergleich)\w*\b/,
+];
+
+/**
+ * 2026-09-13: a bare question that merely mentions "Recherche" ("Können wir
+ * ... kalibrieren?", "hast du das schon durchdrungen? oder sollten wir
+ * eine ... Recherche machen?") isn't an instruction — it's Aaron thinking
+ * out loud or checking in on earlier work — but RESEARCH_HINTS still lit up
+ * on the keyword and spun off a whole task chat with a clarifying gate he
+ * had no real answer for. Twice now (see memory/emmy-deep-research-flow.md).
+ * A trailing "?" without an explicit go-ahead falls through to a normal
+ * "instant" turn instead.
+ */
+function isQuestionWithoutGoAhead(normalized: string): boolean {
+  if (!normalized.trim().endsWith("?")) return false;
+  return !matchesAny(normalized, RESEARCH_GO_AHEAD);
+}
+
 function matchesAny(text: string, patterns: RegExp[]): boolean {
   return patterns.some((re) => re.test(text));
 }
@@ -254,7 +281,7 @@ export function classifyTask(text: string, now: Date = new Date()): EmmyClassifi
   if (matchesAny(normalized, MONITOR_HINTS)) {
     return { category: "recurring", intervalHours: DEFAULT_INTERVAL_HOURS };
   }
-  if (matchesAny(normalized, RESEARCH_HINTS)) {
+  if (matchesAny(normalized, RESEARCH_HINTS) && !isQuestionWithoutGoAhead(normalized)) {
     const due = detectDueAt(normalized, now) ?? new Date(now.getTime() + DEFAULT_RESEARCH_WINDOW_HOURS * 3_600_000);
     return { category: "research", dueAt: due.toISOString() };
   }
