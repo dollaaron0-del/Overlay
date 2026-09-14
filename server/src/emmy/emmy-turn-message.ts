@@ -162,6 +162,9 @@ export function buildEmmyTurnMessage(
     lines.push(
       `Musstest du wegen eines erschöpften Claude-Kontingents auf ein anderes Modell wechseln und nennt die Fehlermeldung einen Zeitpunkt, ab dem es wieder geht? Dann häng "claudeResetHint":"<dieser Zeitpunkt, z. B. 14:30 oder in 2h>" an denselben POST — Overlay zeigt Aaron dann an, ab wann Claude wieder verfügbar ist.`,
     );
+    lines.push(
+      `Hast du selbst schon eine Datei erzeugt, die als echter Chat-Anhang mitgeschickt werden soll (Bild, PDF, ...), leg sie zuerst nach /opt/overlay/data/emmy-uploads/ (Weltlese-Rechte setzen, z. B. \`chmod 644\`) und häng dann "attachLocalPath":"/opt/overlay/data/emmy-uploads/<dateiname>" an denselben POST an — Overlay liest die Datei serverseitig und hängt sie an deine Nachricht an. Andere Pfade (z. B. unter /home/aaron/...) kann der overlay-Systemuser nicht lesen (Verzeichnisrechte), deshalb NUR dieser Ordner.`,
+    );
 
     if (!lean) {
       lines.push("");

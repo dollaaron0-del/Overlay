@@ -1,5 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
+import fs from "node:fs/promises";
+import path from "node:path";
 import type { EmmyAttachment } from "@overlay/shared";
 import { getChat, updateChat, appendMessage, listChats, listMessages } from "./emmy-store.js";
 import { publishEmmyMessage, publishEmmyChats } from "./emmy-bus.js";
@@ -14,6 +16,21 @@ import { renderMarkdownToPdf, pdfFilenameFor } from "./emmy-pdf.js";
 import { saveGeneratedAttachment } from "./emmy-attachments.js";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Minimal extension→mime map for attachLocalPath (below) — just enough for
+ * the file types Emmy actually produces herself (design drafts, generated
+ * docs). Not meant to be exhaustive; saveGeneratedAttachment falls back to a
+ * generic "document" kind for anything unrecognized.
+ */
+const LOCAL_ATTACH_MIME: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".pdf": "application/pdf",
+};
 
 /**
  * A short pause before dispatching the "too early" nudge (see the caller).
@@ -90,6 +107,17 @@ const inboundSchema = z
      * normal message, not a clarification bubble.
      */
     interim: z.boolean().optional(),
+    /**
+     * Absolute path to a file Emmy already generated on-disk (e.g. a design
+     * draft PNG, a rendered SVG-to-PNG preview) that should ship as a real
+     * chat attachment alongside "text" — same mechanism as the auto-rendered
+     * final-document PDF below, just for a file she made herself instead of
+     * one Overlay renders from her markdown. Read server-side (this endpoint
+     * is server-to-server, Bearer-token gated, and Emmy's own agent process
+     * already has full filesystem access on this box, so this adds no new
+     * trust boundary) — nothing base64-encoded over the wire.
+     */
+    attachLocalPath: z.string().min(1).max(1024).optional(),
   })
   .refine(
     (body) =>
@@ -121,6 +149,7 @@ emmyInboundRouter.post("/", async (req, res) => {
     interim,
     sourceBound,
     claudeResetHint,
+    attachLocalPath,
   } = parsed.data;
 
   // Feeds the Claude-limit detector: which model actually answered vs. which
@@ -190,6 +219,17 @@ emmyInboundRouter.post("/", async (req, res) => {
     } catch {
       // The chat message itself must still land even if PDF rendering fails
       // for some reason (e.g. pathological markdown) — no attachment then.
+    }
+  }
+  if (attachLocalPath) {
+    try {
+      const buffer = await fs.readFile(attachLocalPath);
+      const mime = LOCAL_ATTACH_MIME[path.extname(attachLocalPath).toLowerCase()] ?? "application/octet-stream";
+      const saved = await saveGeneratedAttachment(chatId, buffer, path.basename(attachLocalPath), mime);
+      attachments = attachments ? [...attachments, saved] : [saved];
+    } catch {
+      // Same reasoning as the PDF case: a bad/missing path must not block the
+      // text reply from landing.
     }
   }
 
