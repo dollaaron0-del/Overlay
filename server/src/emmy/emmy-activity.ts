@@ -120,6 +120,18 @@ export function listActivities(): EmmyActivity[] {
 }
 
 /**
+ * Whether a chat already has a live (non-stale) turn outstanding. Used to
+ * tell "this dispatch failed because nothing is happening" apart from "this
+ * dispatch failed because OpenClaw's session lock is still held by a turn we
+ * dispatched earlier" — see emmy.routes.ts, where the latter must not clear
+ * the former's still-valid "arbeitet daran" indicator.
+ */
+export function isWorking(chatId: string): boolean {
+  dropStale(Date.now());
+  return activities.has(chatId);
+}
+
+/**
  * Marks a chat as being worked on. Re-marking an already-busy chat keeps the
  * original `since` (the UI shows one continuous "seit …") and only refreshes
  * the note — that is how Emmy's own progress pings read as one running task.

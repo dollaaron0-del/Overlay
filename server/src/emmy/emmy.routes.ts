@@ -24,7 +24,7 @@ import {
   patchTopicWindow,
   deleteTopicWindow,
 } from "./topic-window-store.js";
-import { listActivities, markWorking, markIdle } from "./emmy-activity.js";
+import { listActivities, markWorking, markIdle, isWorking } from "./emmy-activity.js";
 import { classifyTask, detectDueAt, DEFAULT_INTERVAL_HOURS, DEFAULT_RESEARCH_WINDOW_HOURS } from "./emmy-categorize.js";
 import type { EmmyCategory, EmmyChat, EmmyMessage, EmmyResearchPhase } from "@overlay/shared";
 import { sendEmmyHookTurnWithFallback } from "../openclaw/openclaw-webhook.js";
@@ -594,6 +594,20 @@ emmySendRouter.post("/:id/messages", async (req, res) => {
     await updateChat(chat.id, { pendingFinalDocument: true });
   }
 
+  // Captured before markWorking below refreshes/overwrites the activity entry:
+  // if this chat was ALREADY marked busy, a turn dispatched earlier is still
+  // genuinely running on the gateway (fire-and-return only means "accepted",
+  // not "finished" — see openclaw-webhook.ts's sendEmmyHookTurn). OpenClaw
+  // holds its session-level lock for the whole run, so firing a second turn
+  // at the same sessionKey right now would just collide with that lock
+  // (CronSessionLifecycleClaimError) instead of reaching Claude at all.
+  // 2026-09-13: this collision used to fall into the catch block below, which
+  // called markIdle() unconditionally — wiping the still-valid "arbeitet
+  // daran" note for the FIRST turn. Aaron would watch the indicator vanish
+  // and, on asking, get told nothing was running, while that first turn was
+  // in fact still executing and answered a minute later.
+  const priorTurnStillRunning = isWorking(chat.id);
+
   // SOFORT PING: UI sieht jetzt sofort „arbeitet daran"
   markWorking(
     chat.id,
@@ -623,8 +637,28 @@ emmySendRouter.post("/:id/messages", async (req, res) => {
     manualOverride ??
     (chatRouting ? chatRouting.model : turnModelFor(category, chat.researchPhase)) ??
     undefined;
-  await noteTurnDispatched(chat.id, routedModel);
-  try {
+
+  // Turn is out: a research task whose gathering phase is still open now
+  // counts as "running" for the sidebar — persisted so the row survives an
+  // Overlay restart and the gap before the first progress ping. Cleared when
+  // the summary lands (emmy-inbound.routes.ts) or Aaron marks it done.
+  const markChatInProgressIfResearch = async () => {
+    if (
+      chat.kind === "task" &&
+      category === "research" &&
+      chat.researchPhase !== "discussion" &&
+      chat.status !== "in_progress"
+    ) {
+      await updateChat(chat.id, { status: "in_progress" });
+      await broadcastChats();
+    }
+  };
+
+  // noteTurnDispatched lives right next to the actual send (not earlier) so
+  // it reflects the model of the turn that really went out — relevant below,
+  // where a busy chat can defer that send by several retries.
+  const dispatch = async () => {
+    await noteTurnDispatched(chat.id, routedModel);
     await sendEmmyHookTurnWithFallback(
       sessionKeyFor(chat.id),
       name,
@@ -632,29 +666,50 @@ emmySendRouter.post("/:id/messages", async (req, res) => {
       routedModel,
       manualOverride ? undefined : turnFallbackModel,
     );
-  } catch (err) {
-    // Nur bei echtem Fehler wieder auf „idle" setzen
-    markIdle(chat.id);
-    // The turn never made it out, so no reply will land on /api/emmy/inbound
-    // to consume this flag — leaving it set would wrongly tag the next
-    // unrelated reply as the final document.
-    if (requestFinalDocument) await updateChat(chat.id, { pendingFinalDocument: false });
-    res.status(502).json({ error: "openclaw_send_failed", message: (err as Error).message, saved: message });
-    return;
-  }
+  };
 
-  // Turn is out: a research task whose gathering phase is still open now
-  // counts as "running" for the sidebar — persisted so the row survives an
-  // Overlay restart and the gap before the first progress ping. Cleared when
-  // the summary lands (emmy-inbound.routes.ts) or Aaron marks it done.
-  if (
-    chat.kind === "task" &&
-    category === "research" &&
-    chat.researchPhase !== "discussion" &&
-    chat.status !== "in_progress"
-  ) {
-    await updateChat(chat.id, { status: "in_progress" });
-    await broadcastChats();
+  if (priorTurnStillRunning) {
+    // Don't race the still-running turn's session lock. Aaron's message is
+    // already saved and visible either way (see appendMessage above) — this
+    // only governs when the actual OpenClaw turn goes out. Retries are spaced
+    // out and capped; if the earlier turn never clears (genuinely stuck, not
+    // just slow), say so instead of silently dropping this message.
+    void (async () => {
+      const retryDelaysMs = [10_000, 30_000, 60_000, 120_000];
+      for (const delayMs of retryDelaysMs) {
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        if (isWorking(chat.id)) continue;
+        try {
+          await dispatch();
+          await markChatInProgressIfResearch();
+          return;
+        } catch (err) {
+          console.error(`[emmy] deferred dispatch for chat ${chat.id} failed: ${(err as Error).message}`);
+        }
+      }
+      const note = await appendMessage(
+        chat.id,
+        "emmy",
+        "Deine Nachricht ist gespeichert, aber ich komme nicht dazu, sie loszuschicken — die vorherige Antwort hier hängt offenbar fest. Bitte kurz nachschauen bzw. nochmal schreiben.",
+      );
+      publishEmmyMessage(note);
+      if (requestFinalDocument) await updateChat(chat.id, { pendingFinalDocument: false });
+    })();
+  } else {
+    try {
+      await dispatch();
+    } catch (err) {
+      // Kein anderer Turn dieses Chats lief gerade — nur dann bei einem echten
+      // Fehler wieder auf „idle" setzen.
+      markIdle(chat.id);
+      // The turn never made it out, so no reply will land on /api/emmy/inbound
+      // to consume this flag — leaving it set would wrongly tag the next
+      // unrelated reply as the final document.
+      if (requestFinalDocument) await updateChat(chat.id, { pendingFinalDocument: false });
+      res.status(502).json({ error: "openclaw_send_failed", message: (err as Error).message, saved: message });
+      return;
+    }
+    await markChatInProgressIfResearch();
   }
 
   res.status(201).json(message);

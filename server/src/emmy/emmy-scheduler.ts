@@ -4,7 +4,7 @@ import { appendMessage, listChats, listMessages, updateChat } from "./emmy-store
 import { buildEmmyTurnMessage, sessionKeyFor, turnModelFor } from "./emmy-turn-message.js";
 import { sendEmmyHookTurnWithFallback } from "../openclaw/openclaw-webhook.js";
 import { publishEmmyMessage } from "./emmy-bus.js";
-import { markWorking } from "./emmy-activity.js";
+import { markWorking, isWorking } from "./emmy-activity.js";
 import { appendAuditEntry } from "../audit/audit-log.js";
 import { loadRoutingCatalog } from "./model-routing.js";
 import { getClaudeLimit } from "./claude-limit-state.js";
@@ -94,6 +94,12 @@ export async function runRecurringTasksTick(): Promise<{ triggered: string[]; fa
 
   for (const chat of due) {
     try {
+      // A turn for this chat is already in flight (a live message from Aaron,
+      // or another tick) — OpenClaw holds a session-level lock for the whole
+      // run, so dispatching now would just collide with it instead of
+      // reaching Claude. Skip; isDue() will fire again next tick.
+      if (isWorking(chat.id)) continue;
+
       const allMessages = await listMessages(chat.id);
 
       // Anti-repetition backoff: if her last few automatic answers here were
@@ -199,6 +205,8 @@ export async function runResearchDueChecksTick(): Promise<{ triggered: string[];
 
   for (const chat of due) {
     try {
+      // See runRecurringTasksTick's isWorking guard above — same lock collision risk.
+      if (isWorking(chat.id)) continue;
       if ((await getClaudeLimit()).limited) {
         await pauseForClaudeLimit(chat.id);
         continue;
@@ -281,6 +289,9 @@ export async function runStalledResearchWatchdogTick(): Promise<{ redispatched: 
     const lastEmmyMessage = [...messages].reverse().find((m) => m.role === "emmy");
     const lastMessageAt = lastEmmyMessage ? new Date(lastEmmyMessage.at).getTime() : 0;
     if (!isResearchStalled(chat, lastMessageAt, now)) continue;
+    // See runRecurringTasksTick's isWorking guard — same lock collision risk;
+    // a turn already in flight means this chat isn't actually stalled.
+    if (isWorking(chat.id)) continue;
 
     const retries = chat.researchStallRetries ?? 0;
 
@@ -380,6 +391,8 @@ export async function runClaudeLimitResumeTick(): Promise<{ resumed: string[]; s
   const resumed: string[] = [];
   for (const chat of paused) {
     try {
+      // See runRecurringTasksTick's isWorking guard — same lock collision risk.
+      if (isWorking(chat.id)) continue;
       const recentMessages = (await listMessages(chat.id)).slice(-config.EMMY_MEMORY_RECENT_MESSAGES);
       const userText = `[Automatische Fortsetzung] Das Claude-Kontingent ist wieder verfügbar. Bitte diese Recherche wie ursprünglich vereinbart fortsetzen bzw. abschließen.`;
       const prompt = buildEmmyTurnMessage(chat.title, chat.kind, chat.id, userText, recentMessages, chat.category, chat.researchPhase, {

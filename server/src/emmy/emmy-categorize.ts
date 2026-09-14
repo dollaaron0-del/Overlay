@@ -106,9 +106,18 @@ const RESEARCH_HINTS = [
 ];
 
 /**
- * Overrides the question guard below: an explicit go-ahead still starts
- * research even when the sentence is phrased as a question ("Ja, fang mal
- * an, würde es Sinn ergeben...?").
+ * Required for "research", not just an override of the question guard below:
+ * Aaron's own stated rule (2026-09-13, sixth incident of the day) is that
+ * research triggers ONLY on an explicit go-ahead ("starte eine Recherche
+ * dazu"), never on a bare mention of the word. Every fix so far added one
+ * more exclusion regex for one more way of mentioning "Recherche" without
+ * ordering it (a stray keyword, a question, a complaint, a rule statement,
+ * a passive "wird getriggert") — pure whack-a-mole, each new phrasing found
+ * a gap the others didn't cover. Requiring this list as a positive match
+ * (see classifyTask) instead of just a question-guard override flips the
+ * default from "research unless excluded" to "instant unless explicitly
+ * ordered", closing the whole class of bare-mention gaps at once instead of
+ * one regex at a time.
  */
 const RESEARCH_GO_AHEAD = [
   /\bfang\w*\s*(mal\s*)?an\b/,
@@ -329,6 +338,7 @@ export function classifyTask(text: string, now: Date = new Date()): EmmyClassifi
   }
   if (
     matchesAny(normalized, RESEARCH_HINTS) &&
+    matchesAny(normalized, RESEARCH_GO_AHEAD) &&
     !isQuestionWithoutGoAhead(normalized) &&
     !isMetaComplaint(normalized)
   ) {

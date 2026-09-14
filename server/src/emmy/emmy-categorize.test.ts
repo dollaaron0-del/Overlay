@@ -200,3 +200,15 @@ test("a passive question about whether research is being triggered doesn't start
     assert.equal(classifyTask(text, MONDAY).category, "instant", text);
   }
 });
+
+test("a bare mention of the word 'recherche' with no go-ahead verb doesn't start one", () => {
+  // 2026-09-13 22:21: sechstes Mal am selben Tag — ein einzelnes Wort ohne
+  // jedes Imperativ-Verb traf keinen der bisherigen Guards (keine Frage,
+  // kein Meta-Kommentar), lit RESEARCH_HINTS aber trotzdem. Aarons eigene
+  // Regel ("nur wenn ich explizit sage starte eine Recherche") jetzt als
+  // positiver RESEARCH_GO_AHEAD-Zwang in classifyTask verankert statt als
+  // weitere Ausschluss-Regex.
+  for (const text of ["recherche", "Recherche", "irgendwas mit recherche halt"]) {
+    assert.equal(classifyTask(text, MONDAY).category, "instant", text);
+  }
+});
