@@ -212,3 +212,41 @@ test("a bare mention of the word 'recherche' with no go-ahead verb doesn't start
     assert.equal(classifyTask(text, MONDAY).category, "instant", text);
   }
 });
+
+// --- 2026-09-14: incident #6 and the worth-it question -----------------------
+// Aaron reported that merely *describing* the trigger, or asking whether a
+// research would be worthwhile, still started one. Both phrasings had slipped
+// past the go-ahead whitelist: "zu starten" matched the old infinitive-tolerant
+// /start(e|et|en)?/, and a sentence-initial "Macht …?" matched the imperative
+// pattern, which also disarmed the question guard.
+
+test("describing the trigger is never an order (incident #6)", () => {
+  for (const text of [
+    "Wenn ich in der Overlay konversation das wort tiefen Recherche schreibe dann fägst du direkt an eine zu starten",
+    "sobald eine Recherche gestartet wird verschwindet der Chat",
+    "das Problem ist dass beim Wort Recherche sofort eine Analyse startet",
+  ]) {
+    assert.notEqual(classifyTask(text, MONDAY).category, "research", text);
+  }
+});
+
+test("asking whether a research is worthwhile is advice, not an assignment", () => {
+  for (const text of [
+    "Macht eine tiefe Recherche zu Steuern Sinn?",
+    "ergibt es Sinn eine Recherche zum Thema Steuern anzustupsen?",
+    "Lohnt sich eine Analyse der ETF-Besteuerung?",
+    "Was meinst du, sollten wir das mal untersuchen?",
+  ]) {
+    assert.notEqual(classifyTask(text, MONDAY).category, "research", text);
+  }
+});
+
+test("an explicit imperative still starts research", () => {
+  for (const text of [
+    "mach mir bitte eine tiefe Recherche zum Thema Steuern",
+    "starte eine Recherche zu ETF-Besteuerung, bis morgen",
+    "leg los mit der Analyse der Depotstruktur",
+  ]) {
+    assert.equal(classifyTask(text, MONDAY).category, "research", text);
+  }
+});

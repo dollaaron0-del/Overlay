@@ -706,7 +706,27 @@ emmySendRouter.post("/:id/messages", async (req, res) => {
       // to consume this flag — leaving it set would wrongly tag the next
       // unrelated reply as the final document.
       if (requestFinalDocument) await updateChat(chat.id, { pendingFinalDocument: false });
-      res.status(502).json({ error: "openclaw_send_failed", message: (err as Error).message, saved: message });
+      // A failed dispatch must be visible IN the chat, not only in this HTTP
+      // response. sendEmmyHookTurnWithFallback can run for many minutes before
+      // the whole model chain gives up (13.09.: 618s, then
+      // "FallbackSummaryError: All models failed"), by which point the
+      // browser request is long gone — iPad asleep, tab switched, proxy
+      // timeout. The 502 then lands nowhere and the chat just sat on
+      // "arbeitet daran…" until the 60-minute general-chat stale sweep,
+      // which read as OpenClaw having silently swallowed the message.
+      // The deferred branch above already posts a real message; this one
+      // has to do the same. See memory/offene-faeden-2026-09.md.
+      const reason = (err as Error).message;
+      const allModelsDown = /all models failed|rate.?limit|session limit|quota|RESOURCE_EXHAUSTED/i.test(reason);
+      const note = await appendMessage(
+        chat.id,
+        "emmy",
+        allModelsDown
+          ? `Deine Nachricht ist gespeichert, aber der Turn kam nicht durch — gerade sind offenbar alle Modelle/Abos ausgelastet. Sobald wieder Kapazität da ist, einfach nochmal schreiben.\n\n(Technisch: ${reason})`
+          : `Deine Nachricht ist gespeichert, aber ich konnte sie nicht an OpenClaw übergeben.\n\n(Technisch: ${reason})`,
+      );
+      publishEmmyMessage(note);
+      res.status(502).json({ error: "openclaw_send_failed", message: reason, saved: message });
       return;
     }
     await markChatInProgressIfResearch();

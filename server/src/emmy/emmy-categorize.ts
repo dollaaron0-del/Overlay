@@ -122,9 +122,50 @@ const RESEARCH_HINTS = [
 const RESEARCH_GO_AHEAD = [
   /\bfang\w*\s*(mal\s*)?an\b/,
   /\bleg\w*\s*los\b/,
-  /\bstart(e|et|en)?\b/,
+  // 2026-09-14: "start" only as an imperative. The old /\bstart(e|et|en)?\b/
+  // also matched the infinitive and participle, so Aaron describing the bug
+  // ("...dann fängst du direkt an eine zu starten") counted as a go-ahead and
+  // triggered the very research he was complaining about — incident #6.
+  // Only "starte" counts: Aaron addresses her in the du-form, so "startet" is
+  // third person ("...dass eine Analyse startet") far more often than an
+  // imperative plural, and "starten"/"gestartet" are descriptions too.
+  /\bstarte\b/,
   /^(ja[,.]?\s*)?(mach|recherchier|analysier|untersuch|vergleich)\w*\b/,
 ];
+
+/**
+ * 2026-09-14: "Macht eine tiefe Recherche zu Steuern Sinn?" asks whether the
+ * research is worth doing — it is a request for an opinion, not an order.
+ * The sentence-initial "Macht" matched RESEARCH_GO_AHEAD, which in turn
+ * disarmed isQuestionWithoutGoAhead, so the question started the very
+ * research it was asking about. Whether-it-is-worth-it questions are always
+ * advice, never an assignment, no matter how they open.
+ */
+const WORTHWHILE_QUESTION_HINTS = [
+  /\b(sinn|sinnvoll|zweckm(ä|ae)(ß|ss)ig)\b/,
+  /\blohn(t|en|end)\b/,
+  /\bbringt (das|es|dir|uns)\b/,
+  /\bw(ä|ae)re es (gut|sinnvoll|besser|klug)\b/,
+  /\bh(ä|ae)ltst du\b/,
+  /\bwas (meinst|denkst|h(ä|ae)ltst) du\b/,
+];
+
+/**
+ * Unmistakable orders. These stay valid even inside a question ("Ja fang mal
+ * an und würde es Sinn ergeben, eine tiefe Recherche zu machen?"): Aaron said
+ * go, the trailing question mark is just how he phrased the rest.
+ * The sentence-initial "mach/recherchier/…" pattern is deliberately NOT in
+ * here — that is the ambiguous one, since German "Macht X Sinn?" opens
+ * exactly like the imperative "Mach X".
+ */
+const RESEARCH_GO_AHEAD_STRONG = [/\bfang\w*\s*(mal\s*)?an\b/, /\bleg\w*\s*los\b/, /\bstarte\b/];
+
+function isWorthwhileQuestion(normalized: string): boolean {
+  if (!normalized.trim().endsWith("?")) return false;
+  // An explicit order outranks the question form.
+  if (matchesAny(normalized, RESEARCH_GO_AHEAD_STRONG)) return false;
+  return matchesAny(normalized, WORTHWHILE_QUESTION_HINTS);
+}
 
 /**
  * 2026-09-13: a bare question that merely mentions "Recherche" ("Können wir
@@ -340,6 +381,7 @@ export function classifyTask(text: string, now: Date = new Date()): EmmyClassifi
     matchesAny(normalized, RESEARCH_HINTS) &&
     matchesAny(normalized, RESEARCH_GO_AHEAD) &&
     !isQuestionWithoutGoAhead(normalized) &&
+    !isWorthwhileQuestion(normalized) &&
     !isMetaComplaint(normalized)
   ) {
     const due = detectDueAt(normalized, now) ?? new Date(now.getTime() + DEFAULT_RESEARCH_WINDOW_HOURS * 3_600_000);

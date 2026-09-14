@@ -28,6 +28,7 @@ const FAILING_CHAT_ID = "gateway-down-recurring";
 const RESEARCH_FAILING_CHAT_ID = "gateway-down-research-due";
 
 const HOUR_MS = 3_600_000;
+const MINUTE_MS = 60_000;
 
 before(async () => {
   receivedSessionKeys = [];
@@ -137,13 +138,18 @@ before(async () => {
       updatedAt: iso(-5 * HOUR_MS),
     }),
     // in_progress, well within the stall window -> left alone.
+    // 2026-09-14: this used to sit at exactly -1h. That was "well within" when
+    // RESEARCH_STALL_HOURS was 4, but the threshold was lowered to 1 on
+    // 2026-09-12 (see memory/overlay-model-routing.md) and the fixture was not
+    // moved with it, so it landed exactly ON the boundary — and the check is
+    // `>=`, so this permanently-red test was a stale fixture, not a code bug.
     chat({
       id: "stall-not-yet",
       category: "research",
       intervalHours: undefined,
       status: "in_progress",
-      createdAt: iso(-1 * HOUR_MS),
-      updatedAt: iso(-1 * HOUR_MS),
+      createdAt: iso(-20 * MINUTE_MS),
+      updatedAt: iso(-20 * MINUTE_MS),
     }),
     // Aaron sent a "did this start?" nudge 30min ago, but Emmy never answered
     // -> still stuck since createdAt; the recent "me" message must not mask it.
