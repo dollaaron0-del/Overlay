@@ -10,6 +10,7 @@ import type {
   EmmyChatKind,
   EmmyMessage,
   EmmyResearchPhase,
+  EmmyPendingResearch,
   EmmyTaskStatus,
   EmmyAttachment,
 } from "@overlay/shared";
@@ -195,6 +196,8 @@ export async function updateChat(
     researchStallNudgedAt?: string;
     /** Set to pause a task on a Claude-limit, `null` to clear it on resume (see emmy-scheduler.ts runClaudeLimitResumeTick). */
     claudeLimitPausedAt?: string | null;
+    /** Set when the goal/time-budget question is asked in place, `null` once it is answered or dropped. */
+    pendingResearch?: EmmyPendingResearch | null;
   } & EmmyCategoryPatch,
 ): Promise<EmmyChat | undefined> {
   return mutateStore((store) => {

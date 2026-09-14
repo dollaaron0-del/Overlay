@@ -4,6 +4,7 @@ import {
   classifyTask,
   detectDueAt,
   detectIntervalHours,
+  isResearchDeclined,
   DEFAULT_INTERVAL_HOURS,
 } from "./emmy-categorize.js";
 
@@ -248,5 +249,33 @@ test("an explicit imperative still starts research", () => {
     "leg los mit der Analyse der Depotstruktur",
   ]) {
     assert.equal(classifyTask(text, MONDAY).category, "research", text);
+  }
+});
+
+// --- in-place clarification: declining it ------------------------------------
+// The goal/time-budget question is now asked in the chat Aaron is looking at,
+// and his next message answers it. A refusal must not be mistaken for the
+// answer, which would create the very task he just turned down.
+
+test("a refusal of the clarifying question is recognised as such", () => {
+  for (const text of [
+    "ne lass mal",
+    "Nein, brauch ich doch nicht",
+    "vergiss es",
+    "keine Recherche bitte",
+    "erstmal nicht",
+    "lass stecken",
+  ]) {
+    assert.equal(isResearchDeclined(text), true, text);
+  }
+});
+
+test("a real answer to the clarifying question is not a refusal", () => {
+  for (const text of [
+    "Ziel ist ein Überblick über die Abgeltungssteuer bei ETFs, bis Freitag",
+    "Mir geht es um die Kosten, nimm dir zwei Tage",
+    "Vor allem die steuerliche Behandlung von Thesaurierern",
+  ]) {
+    assert.equal(isResearchDeclined(text), false, text);
   }
 });

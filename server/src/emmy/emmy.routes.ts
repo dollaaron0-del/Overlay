@@ -25,7 +25,13 @@ import {
   deleteTopicWindow,
 } from "./topic-window-store.js";
 import { listActivities, markWorking, markIdle, isWorking } from "./emmy-activity.js";
-import { classifyTask, detectDueAt, DEFAULT_INTERVAL_HOURS, DEFAULT_RESEARCH_WINDOW_HOURS } from "./emmy-categorize.js";
+import {
+  classifyTask,
+  detectDueAt,
+  isResearchDeclined,
+  DEFAULT_INTERVAL_HOURS,
+  DEFAULT_RESEARCH_WINDOW_HOURS,
+} from "./emmy-categorize.js";
 import type { EmmyCategory, EmmyChat, EmmyMessage, EmmyResearchPhase } from "@overlay/shared";
 import { sendEmmyHookTurnWithFallback } from "../openclaw/openclaw-webhook.js";
 import { saveEmmyAttachments, attachmentsDir } from "./emmy-attachments.js";
@@ -283,8 +289,18 @@ function deriveResearchTaskTitle(text: string): string {
     .replace(/\s+/g, " ")
     .trim()
     .replace(/^(hey |hi |hallo )?emmy[,:]?\s+/i, "")
-    .replace(/^(kannst du|könntest du|koenntest du|würdest du|wuerdest du|mach mal|mach|bitte)\s+/i, "")
-    .replace(/^(bitte|mal)\s+/i, "");
+    .replace(/^(kannst du|könntest du|koenntest du|würdest du|wuerdest du|mach mal|mach|starte|bitte)\s+/i, "")
+    // 2026-09-14: the verb was stripped but the pronoun/politeness tail after it
+    // was not, so "Mach mir bitte eine tiefe Recherche zum Thema X" became the
+    // sidebar title "Mir bitte eine tiefe Recherche zum Thema X". Strip the
+    // leftover filler and the "do a research on" formula itself, so the title
+    // is the actual topic.
+    .replace(/^(mir|uns|mal|bitte|doch|kurz|nochmal)\s+/gi, "")
+    .replace(/^(bitte|mal)\s+/i, "")
+    .replace(
+      /^(eine?n?\s+)?(tiefe[nrs]?|ausführliche[nrs]?|gründliche[nrs]?|umfassende[nrs]?)?\s*(recherche|analyse|untersuchung|vergleich)\s*(zum thema|zu(m|r)?|über|ueber|von|betreffend)?\s+/i,
+      "",
+    );
   const firstClause = cleaned.split(/(?<=[.!?])\s|\s[–—-]\s|\b(?:in ?dem|und dann|damit wir|sodass|so dass)\b/i)[0] || cleaned;
   const clipped = firstClause.length > 64 ? `${firstClause.slice(0, 61).trimEnd()}…` : firstClause;
   return clipped.charAt(0).toUpperCase() + clipped.slice(1) || "Recherche";
@@ -295,7 +311,7 @@ function deriveResearchTaskTitle(text: string): string {
  * wants pinned down before any research time gets spent: the concrete goal
  * and the time budget. He flagged 2026-08-30 and again 2026-09-13 that
  * research/checks started too eagerly off a keyword match, without either
- * being confirmed first — see spinOffResearchTask below and
+ * being confirmed first — see askResearchClarificationInPlace below and
  * memory/emmy-deep-research-flow.md.
  */
 function buildResearchClarifyingQuestion(title: string, explicitDueLabel: string | null): string {
@@ -311,48 +327,41 @@ function buildResearchClarifyingQuestion(title: string, explicitDueLabel: string
 }
 
 /**
- * Turns a research request typed into a non-research chat into its own task
- * chat: seeds it with Aaron's message, drops a pointer message into the
- * origin chat, and — instead of dispatching the (hours-long, quota-spending)
- * research turn right away — asks a deterministic clarifying question for the
- * goal + time budget and leaves the chat in researchPhase "clarifying". No
- * turn is sent yet; the actual dispatch happens once Aaron answers in the new
- * task chat (falls through to the normal per-chat send path below, which
- * builds the real dueAt from his answer). Returns the message as stored in
- * the origin chat (what the POST responds with).
+ * A research request typed into a non-research chat. The goal + time budget are
+ * clarified RIGHT HERE, in the chat Aaron is actually looking at, and no task
+ * chat is created yet — `pendingResearch` just records what it would be called.
+ * His next message in this chat answers the question and only then creates and
+ * dispatches the task (see the pendingResearch branch in the send handler).
+ *
+ * 2026-09-14, Aaron: "Die Fragen werden nicht vorab im Chat geklärt was wichtig
+ * für die Recherche ist, sondern im Recherchefenster selbst, obwohl ich auf die
+ * Fragen gar nicht antworten kann." The old flow spun the task off immediately
+ * and asked inside it, so the question sat in a window he had not opened —
+ * while the sidebar already showed a task that looked like it had started.
+ * Clarify first, create second.
+ *
+ * Returns the message as stored in this chat (what the POST responds with).
  */
-async function spinOffResearchTask(origin: EmmyChat, text: string): Promise<EmmyMessage | null> {
+async function askResearchClarificationInPlace(origin: EmmyChat, text: string): Promise<EmmyMessage> {
   const title = deriveResearchTaskTitle(text);
-  const task = await createChat("task", title, {
-    category: "research",
-    researchPhase: "clarifying",
-    categorySource: "auto",
-  });
 
   const inOrigin = await appendMessage(origin.id, "me", text);
   publishEmmyMessage(inOrigin);
-  const seed = await appendMessage(task.id, "me", text);
-  publishEmmyMessage(seed);
-
-  // Aaron (2026-09-13): a spin-off must never wipe the origin chat (it used to
-  // archive-and-blank the general chat here, which felt like the whole
-  // conversation just vanished). The origin — general or task — just gets a
-  // pointer note and otherwise keeps its history intact.
-  const note = await appendMessage(
-    origin.id,
-    "emmy",
-    `Das läuft ab jetzt als eigene Aufgabe „${title}“ in der Seitenleiste — dort frag ich gleich noch kurz nach, bevor ich starte.`,
-  );
-  publishEmmyMessage(note);
-  await broadcastChats();
   void indexMessageForMemory(inOrigin, origin.title).catch(() => {});
-  void indexMessageForMemory(seed, task.title).catch(() => {});
+
+  await updateChat(origin.id, {
+    pendingResearch: { title, seedText: text, askedAt: new Date().toISOString() },
+  });
 
   const explicitDue = detectDueAt(text.toLowerCase(), new Date());
   const explicitDueLabel = explicitDue
     ? explicitDue.toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" })
     : null;
-  const question = await appendMessage(task.id, "emmy", buildResearchClarifyingQuestion(title, explicitDueLabel));
+  const question = await appendMessage(
+    origin.id,
+    "emmy",
+    buildResearchClarifyingQuestion(title, explicitDueLabel),
+  );
   publishEmmyMessage(question);
   await broadcastChats();
   return inOrigin;
@@ -387,11 +396,14 @@ emmySendRouter.post("/:id/messages", async (req, res) => {
     return;
   }
 
-  const chat = await getChat(req.params.id);
-  if (!chat) {
+  const loadedChat = await getChat(req.params.id);
+  if (!loadedChat) {
     res.status(404).json({ error: "not_found" });
     return;
   }
+  // Reassignable: answering an in-place research clarification below switches
+  // the rest of this request over to the freshly created task chat.
+  let chat: EmmyChat = loadedChat;
 
   // "/neu" (or /new, /reset): deliberately end the main conversation — digest
   // it to memory, archive the transcript, start blank. The command itself is
@@ -407,6 +419,46 @@ emmySendRouter.post("/:id/messages", async (req, res) => {
     const result = await resetGeneralChat();
     res.status(200).json({ ok: true, cleared: result.cleared, messageCount: result.messageCount });
     return;
+  }
+
+  // Aaron is answering the goal/time-budget question that was asked right here
+  // (see pendingResearch on EmmyChat). Only now does the task chat get created
+  // — and from here on this request runs against that task, so the normal path
+  // below builds the seed turn, the dueAt and the dispatch exactly as it would
+  // for a research chat that had been clarified in place.
+  if (chat.pendingResearch && text) {
+    const pending = chat.pendingResearch;
+    if (isResearchDeclined(text)) {
+      // Dropped: his message is just a normal message in this chat.
+      await updateChat(chat.id, { pendingResearch: null });
+      chat = { ...chat, pendingResearch: undefined };
+      const dropped = await appendMessage(chat.id, "me", text);
+      publishEmmyMessage(dropped);
+      const ack = await appendMessage(chat.id, "emmy", "Alles klar, dann lasse ich das — keine Recherche angelegt.");
+      publishEmmyMessage(ack);
+      await broadcastChats();
+      res.status(201).json(dropped);
+      return;
+    }
+    const task = await createChat("task", pending.title, {
+      category: "research",
+      researchPhase: "clarifying",
+      categorySource: "auto",
+    });
+    // The original request seeds the new task so it carries the actual topic,
+    // not just the answer to the clarifying question.
+    const seed = await appendMessage(task.id, "me", pending.seedText);
+    publishEmmyMessage(seed);
+    void indexMessageForMemory(seed, task.title).catch(() => {});
+    await updateChat(chat.id, { pendingResearch: null });
+    const pointer = await appendMessage(
+      chat.id,
+      "emmy",
+      `Alles klar — das läuft ab jetzt als eigene Aufgabe „${pending.title}" in der Seitenleiste.`,
+    );
+    publishEmmyMessage(pointer);
+    chat = task;
+    await broadcastChats();
   }
 
   let saved: Awaited<ReturnType<typeof saveEmmyAttachments>>;
@@ -432,7 +484,7 @@ emmySendRouter.post("/:id/messages", async (req, res) => {
     const classification = classifyTask(`${chat.title}\n${text}`);
     if (classification.category === "research" && attachmentInputs.length === 0) {
       // Same "ask goal + time budget before spending a turn" gate as
-      // spinOffResearchTask below — a fresh task chat's first message can
+      // askResearchClarificationInPlace below — a fresh task chat's first message can
       // classify as research just as easily as a spun-off one. Don't persist
       // classifyTask's silent default dueAt; wait for Aaron's answer instead.
       await updateChat(chat.id, { category: "research", researchPhase: "clarifying", categorySource: "auto", dueAt: null });
@@ -471,17 +523,13 @@ emmySendRouter.post("/:id/messages", async (req, res) => {
     !activeResearchHere &&
     classifyTask(text).category === "research"
   ) {
-    const inOrigin = await spinOffResearchTask(chat, text);
-    if (!inOrigin) {
-      res.status(502).json({ error: "openclaw_send_failed", message: "Recherche-Aufgabe konnte nicht gestartet werden" });
-      return;
-    }
+    const inOrigin = await askResearchClarificationInPlace(chat, text);
     res.status(201).json(inOrigin);
     return;
   }
 
   // Aaron just answered the clarifying question posted above (or by
-  // spinOffResearchTask) — this message supplies the goal + time budget, so
+  // askResearchClarificationInPlace) — this message supplies the goal + time budget, so
   // only now does the real (quota-spending, potentially hours-long) research
   // turn get dispatched, with a real dueAt instead of a silent default.
   const startingResearchTurn = category === "research" && chat.researchPhase === "clarifying";
@@ -502,7 +550,7 @@ emmySendRouter.post("/:id/messages", async (req, res) => {
   // memory search: valuable when a conversation opens, redundant to re-run
   // per follow-up.
   // A research turn starting out of "clarifying" is the first turn ever sent
-  // to this chat's isolated OpenClaw session (spinOffResearchTask/the
+  // to this chat's isolated OpenClaw session (askResearchClarificationInPlace/the
   // fresh-task branch above never dispatched one) even though the chat's own
   // message list already has entries (the seed request + the clarifying
   // Q&A) — so it needs the full-context, isFirstMessage treatment regardless

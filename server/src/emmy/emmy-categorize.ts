@@ -228,6 +228,27 @@ function isMetaComplaint(normalized: string): boolean {
   return matchesAny(normalized, META_COMPLAINT_HINTS);
 }
 
+/**
+ * Aaron turning down the goal/time-budget question that was asked in place.
+ * Without this, "ne lass mal" would be read as the answer and would create the
+ * very research task he just declined.
+ */
+const RESEARCH_DECLINE_HINTS = [
+  /^(n(e|ee|ö|oe|ein)|nope|no)\b/,
+  /\blass (mal|es|gut|stecken)\b/,
+  /\b(doch )?nicht n(ö|oe)tig\b/,
+  /\bvergiss('|es| das)?\b/,
+  /\bbrauch(e|st)? (ich )?(doch )?nicht\b/,
+  /\b(erstmal|erst mal) (nicht|lassen|warten)\b/,
+  /\bkeine recherche\b/,
+  /\babbrechen\b/,
+];
+
+/** True when Aaron declines a pending in-place research clarification. */
+export function isResearchDeclined(text: string): boolean {
+  return matchesAny(text.toLowerCase().trim(), RESEARCH_DECLINE_HINTS);
+}
+
 function matchesAny(text: string, patterns: RegExp[]): boolean {
   return patterns.some((re) => re.test(text));
 }

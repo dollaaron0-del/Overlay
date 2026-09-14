@@ -117,6 +117,28 @@ export interface EmmyChat {
    * limit clears and the task is redispatched. Absent = not paused.
    */
   claudeLimitPausedAt?: string;
+  /**
+   * Set on the chat Aaron is actually typing in when a message classifies as
+   * research: the goal + time-budget question is asked right here, and no task
+   * chat exists yet. His next message in this chat supplies the answer, and
+   * only then is the research task created and dispatched.
+   *
+   * 2026-09-14, Aaron: "Die Fragen werden nicht vorab im Chat geklärt was
+   * wichtig für die Recherche ist, sondern im Recherchefenster selbst, obwohl
+   * ich auf die Fragen gar nicht antworten kann." Spinning the task off first
+   * and asking inside it put the question in a window he had not opened and
+   * was not looking at. Clarify first, create second.
+   */
+  pendingResearch?: EmmyPendingResearch;
+}
+
+export interface EmmyPendingResearch {
+  /** Title the task will get once it is actually created. */
+  title: string;
+  /** Aaron's original message — becomes the new task's seed message. */
+  seedText: string;
+  /** When the clarifying question was asked. */
+  askedAt: string;
 }
 
 /**
