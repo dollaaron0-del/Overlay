@@ -5,6 +5,11 @@ import { runCommand } from "../security/run-tool.js";
 const NAME_PATTERN = /^[a-zA-Z0-9_.-]+$/;
 const BACKLOG_TIMEOUT_MS = 10_000;
 
+// Kept in sync with pm2root.service.ts's PM2_BIN — this server has no
+// /usr/bin/pm2, and a sudoers rule written against the /usr/local/bin/pm2
+// symlink does not match a call made against the real path (or vice versa).
+const PM2_BIN = "/usr/local/lib/node_modules/pm2/bin/pm2";
+
 function assertValidName(name: string): void {
   if (!NAME_PATTERN.test(name)) {
     throw new Error(`Refusing to read logs for an invalid pm2-root process name: ${name}`);
@@ -26,7 +31,7 @@ export async function getBacklog(name: string, maxLines = 200): Promise<LogLine[
   assertValidName(name);
   const result = await runCommand(
     "sudo",
-    ["/usr/bin/pm2", "logs", name, "--lines", String(maxLines), "--nostream", "--raw"],
+    [PM2_BIN, "logs", name, "--lines", String(maxLines), "--nostream", "--raw"],
     { timeoutMs: BACKLOG_TIMEOUT_MS },
   ).catch(() => null);
   if (!result || result.exitCode !== 0) return [];
@@ -41,7 +46,7 @@ export function subscribeToLogs(name: string, onLine: (line: LogLine) => void): 
   assertValidName(name);
   // --lines 0 skips pm2's own historical backlog on stream start, since
   // getBacklog above already covers that — avoids duplicate lines.
-  const child = spawn("sudo", ["/usr/bin/pm2", "logs", name, "--raw", "--lines", "0"], {
+  const child = spawn("sudo", [PM2_BIN, "logs", name, "--raw", "--lines", "0"], {
     stdio: ["ignore", "pipe", "ignore"],
   });
   // Without this, a spawn failure (sudo missing, EACCES, EMFILE) fires an

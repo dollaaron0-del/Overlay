@@ -282,7 +282,7 @@ Deploy-Button. Was es stattdessen hat: ein "Dashboard öffnen"-Knopf zur
    steuern soll, einzeln:
    ```
    # /etc/sudoers.d/overlay-<projekt-id> (mit `visudo -f` anlegen, nicht direkt editieren!)
-   overlay ALL=(root) NOPASSWD: /usr/bin/pm2 start <name>, /usr/bin/pm2 stop <name>, /usr/bin/pm2 restart <name>, /usr/bin/pm2 jlist, /usr/bin/pm2 logs <name> --lines 200 --nostream --raw, /usr/bin/pm2 logs <name> --raw --lines 0
+   overlay ALL=(root) NOPASSWD: /usr/local/lib/node_modules/pm2/bin/pm2 start <name>, /usr/local/lib/node_modules/pm2/bin/pm2 stop <name>, /usr/local/lib/node_modules/pm2/bin/pm2 restart <name>, /usr/local/lib/node_modules/pm2/bin/pm2 jlist, /usr/local/lib/node_modules/pm2/bin/pm2 logs <name> --lines 200 --nostream --raw, /usr/local/lib/node_modules/pm2/bin/pm2 logs <name> --raw --lines 0
    ```
    `overlay` durch den tatsächlichen Service-User ersetzen (Abschnitt 1),
    `<name>` durch den echten PM2-Prozessnamen (z.B. aus `sudo pm2 list`).
@@ -291,11 +291,26 @@ Deploy-Button. Was es stattdessen hat: ein "Dashboard öffnen"-Knopf zur
    `systemd`-Kind) selbst schon privilegierte Lesevorgänge — einen klaren
    Fehler statt eines stillen Fehlschlags.
 
-   Achtung: `/usr/bin/pm2 jlist` liefert den Status *aller* Prozesse der
-   fremden PM2-Instanz zurück, nicht nur des einen registrierten Namens —
-   Overlay filtert selbst auf den gesuchten Namen heraus, aber die
-   sudoers-Regel selbst kann diesen Lesezugriff nicht auf einen einzelnen
-   Prozess einschränken.
+   Wichtig: den echten Binary-Pfad nehmen, nicht `/usr/bin/pm2` (existiert
+   auf diesem Server gar nicht — ein global per npm installiertes pm2 landet
+   unter `/usr/local/lib/node_modules/pm2/bin/pm2`, mit `/usr/local/bin/pm2`
+   nur als Symlink) und nicht den Symlink selbst — sudo matcht den Pfad in
+   der Regel exakt gegen den aufgerufenen argv-Pfad, löst Symlinks dafür
+   nicht auf. Pfad prüfen mit `readlink -f "$(command -v pm2)"`. Eine falsch
+   registrierte Regel führt nicht nur zu "unknown" im Status-Icon, sondern
+   lässt den 3-Sekunden-Status-Poll (`server/src/ws/status.ws.ts`) pro
+   offenem Tab endlos gegen `sudo` laufen — auf einem Server mit
+   `Defaults mail_badpass`/Mail-Benachrichtigung bei nicht autorisierten
+   sudo-Versuchen kann das root@localhost innerhalb einer Stunde
+   gigabytegroß zuspammen (passiert am 2026-09-14). `pm2RootStatus` hat seit
+   diesem Vorfall einen 60s-Cooldown nach einem Fehlschlag, der den Schaden
+   begrenzt, aber die Regel richtig einzurichten bleibt der eigentliche Fix.
+
+   Achtung: `/usr/local/lib/node_modules/pm2/bin/pm2 jlist` liefert den
+   Status *aller* Prozesse der fremden PM2-Instanz zurück, nicht nur des
+   einen registrierten Namens — Overlay filtert selbst auf den gesuchten
+   Namen heraus, aber die sudoers-Regel selbst kann diesen Lesezugriff nicht
+   auf einen einzelnen Prozess einschränken.
 2. Registrieren über die "Hinzufügen"-Kachel (Umschalter "PM2-Prozess unter
    anderem User") oder per API:
    ```
