@@ -2562,38 +2562,84 @@ button.active {
   animation: emmy2-note-shimmer 2.4s ease-in-out infinite;
 }
 
-.emmy2-typing {
-  display: inline-flex;
-  gap: var(--space-0);
+.emmy2-avatar {
   flex-shrink: 0;
+  transform-origin: 50% 60%;
 }
 
-.emmy2-typing i {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--c-accent);
-  animation: emmy2-typing 1.2s ease-in-out infinite;
+/* thinking (default/unclassified): slow breathing pulse */
+.emmy2-avatar--thinking .emmy2-avatar-body {
+  animation: emmy2-avatar-breathe 2.6s ease-in-out infinite;
+  transform-origin: 50% 60%;
 }
 
-.emmy2-typing i:nth-child(2) {
-  animation-delay: 0.15s;
+/* coding: quick alert flicker, like heads-down focus */
+.emmy2-avatar--coding .emmy2-avatar-body {
+  animation: emmy2-avatar-flicker 1s steps(2, jump-none) infinite;
+  transform-origin: 50% 60%;
 }
 
-.emmy2-typing i:nth-child(3) {
-  animation-delay: 0.3s;
+/* researching: eyes sweep left/right, scanning sources */
+.emmy2-avatar--researching .emmy2-avatar-pupil--l {
+  animation: emmy2-avatar-scan-l 1.8s ease-in-out infinite;
+}
+.emmy2-avatar--researching .emmy2-avatar-pupil--r {
+  animation: emmy2-avatar-scan-r 1.8s ease-in-out infinite;
 }
 
-@keyframes emmy2-typing {
+/* writing: gentle vertical bob, like nodding along while drafting */
+.emmy2-avatar--writing .emmy2-avatar-body {
+  animation: emmy2-avatar-bob 1.4s ease-in-out infinite;
+  transform-origin: 50% 60%;
+}
+
+@keyframes emmy2-avatar-breathe {
   0%,
-  60%,
   100% {
-    opacity: 0.25;
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.06);
+  }
+}
+
+@keyframes emmy2-avatar-flicker {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+
+@keyframes emmy2-avatar-bob {
+  0%,
+  100% {
     transform: translateY(0);
   }
-  30% {
-    opacity: 1;
-    transform: translateY(-3px);
+  50% {
+    transform: translateY(-2.5px);
+  }
+}
+
+@keyframes emmy2-avatar-scan-l {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  50% {
+    transform: translateX(4px);
+  }
+}
+
+@keyframes emmy2-avatar-scan-r {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  50% {
+    transform: translateX(-4px);
   }
 }
 
@@ -2607,8 +2653,10 @@ button.active {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .emmy2-typing i {
-    animation: none;
+  .emmy2-avatar-body,
+  .emmy2-avatar-pupil--l,
+  .emmy2-avatar-pupil--r {
+    animation: none !important;
   }
 
   .emmy2-bubble-working p {
