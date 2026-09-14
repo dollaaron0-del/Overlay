@@ -18,6 +18,7 @@ import { formatTimestamp } from "../format";
 import { renderMiniMarkdown } from "./miniMarkdown";
 import { defaultProjectIcon } from "../os/project-icon";
 import { SystemStatsWidget } from "../os/widgets/SystemStatsWidget";
+import { ModelStatusWidget } from "../os/widgets/ModelStatusWidget";
 import { BackupWidget } from "../os/widgets/BackupWidget";
 import { TerminalPanel } from "../terminal/TerminalPanel";
 import { SettingsApp } from "../settings/SettingsApp";
@@ -1484,6 +1485,10 @@ function EmmySidebar({
           </section>
 
           <section className="emmy2-sidebar-section">
+            <ModelStatusWidget />
+          </section>
+
+          <section className="emmy2-sidebar-section">
             <h4>Dashboards</h4>
             <div className="emmy2-dash-links">
               <button
@@ -2474,6 +2479,45 @@ function VaultEntryModal({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [savedFor, setSavedFor] = useState<string | null>(null);
 
+  const [geo, setGeo] = useState<{ x: number; y: number; w: number; h: number | undefined }>(() => ({
+    x: Math.max(16, Math.round(window.innerWidth / 2 - 210)),
+    y: Math.max(16, Math.round(window.innerHeight / 2 - 240)),
+    w: 420,
+    h: undefined,
+  }));
+  const winRef = useRef<HTMLDivElement | null>(null);
+
+  const start = (mode: "move" | "resize") => (e: React.PointerEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const sx = e.clientX;
+    const sy = e.clientY;
+    const { x: ox, y: oy, w: ow, h: oh } = geo;
+    const startH = oh ?? winRef.current?.getBoundingClientRect().height ?? 480;
+    document.body.style.userSelect = "none";
+    const onMove = (ev: PointerEvent) => {
+      ev.preventDefault();
+      const dx = ev.clientX - sx;
+      const dy = ev.clientY - sy;
+      if (mode === "move") {
+        setGeo((g) => ({
+          ...g,
+          x: Math.max(0, Math.min(window.innerWidth - 80, ox + dx)),
+          y: Math.max(0, Math.min(window.innerHeight - 40, oy + dy)),
+        }));
+      } else {
+        setGeo((g) => ({ ...g, w: Math.max(320, ow + dx), h: Math.max(280, startH + dy) }));
+      }
+    };
+    const onUp = () => {
+      document.body.style.userSelect = "";
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
   const save = async () => {
     const trimmedSite = site.trim();
     if (!trimmedSite || !password) return;
@@ -2497,68 +2541,68 @@ function VaultEntryModal({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <div className="home-modal-backdrop" onClick={onClose}>
-      <div className="emmy2-vault-modal" onClick={(e) => e.stopPropagation()}>
-        <header className="emmy2-doc-head">
-          <h3>Zugangsdaten im Tresor speichern</h3>
-          <button onClick={onClose} title="Schließen">
-            <IconX size={14} />
-          </button>
-        </header>
-        {savedFor ? (
-          <p className="emmy2-vault-done">Gespeichert für „{savedFor}".</p>
-        ) : (
-          <div className="emmy2-vault-form">
-            <label>
-              Website / Dienst
+    <div
+      ref={winRef}
+      className="emmy2-topicwin emmy2-vaultwin"
+      style={{ left: geo.x, top: geo.y, width: geo.w, height: geo.h ?? "auto", zIndex: 60 }}
+    >
+      <header className="emmy2-topicwin-head" onPointerDown={start("move")}>
+        <span className="emmy2-topicwin-title">Zugangsdaten im Tresor speichern</span>
+        <button onClick={onClose} title="Schließen">
+          <IconX size={14} />
+        </button>
+      </header>
+      {savedFor ? (
+        <p className="emmy2-vault-done">Gespeichert für „{savedFor}".</p>
+      ) : (
+        <div className="emmy2-vault-form">
+          <label>
+            Website / Dienst
+            <input
+              type="text"
+              value={site}
+              onChange={(e) => setSite(e.target.value)}
+              autoFocus
+            />
+          </label>
+          <label>
+            Nutzername (optional)
+            <input type="text" value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="off" />
+          </label>
+          <label>
+            Passwort
+            <div className="emmy2-vault-password-row">
               <input
-                type="text"
-                value={site}
-                onChange={(e) => setSite(e.target.value)}
-                autoFocus
+                type={showPassword ? "text" : "password"}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoComplete="new-password"
               />
-            </label>
-            <label>
-              Nutzername (optional)
-              <input type="text" value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="off" />
-            </label>
-            <label>
-              Passwort
-              <div className="emmy2-vault-password-row">
-                <input
-                  type={showPassword ? "text" : "password"}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  autoComplete="new-password"
-                />
-                <button
-                  type="button"
-                  className="emmy2-vault-toggle"
-                  onClick={() => setShowPassword((v) => !v)}
-                  title={showPassword ? "Verbergen" : "Anzeigen"}
-                >
-                  {showPassword ? <IconEyeOff size={14} /> : <IconEye size={14} />}
-                </button>
-              </div>
-            </label>
-            <label>
-              Notiz (optional)
-              <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} />
-            </label>
-            {error && <p className="emmy2-error">{error}</p>}
-            <button
-              className="emmy2-vault-save"
-              disabled={saving || !site.trim() || !password}
-              onClick={() => void save()}
-            >
-              {saving ? "Speichere…" : "Im Tresor speichern"}
-            </button>
-            <p className="emmy2-vault-hint">
-              Landet verschlüsselt im Tresor — nie im Chatverlauf, nie für Emmy lesbar.
-            </p>
-          </div>
-        )}
-      </div>
+              <button
+                type="button"
+                className="emmy2-vault-toggle"
+                onClick={() => setShowPassword((v) => !v)}
+                title={showPassword ? "Verbergen" : "Anzeigen"}
+              >
+                {showPassword ? <IconEyeOff size={14} /> : <IconEye size={14} />}
+              </button>
+            </div>
+          </label>
+          <label>
+            Notiz (optional)
+            <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} />
+          </label>
+          {error && <p className="emmy2-error">{error}</p>}
+          <button
+            className="emmy2-vault-save"
+            disabled={saving || !site.trim() || !password}
+            onClick={() => void save()}
+          >
+            {saving ? "Speichere…" : "Im Tresor speichern"}
+          </button>
+        </div>
+      )}
+      <div className="emmy2-topicwin-resize" onPointerDown={start("resize")} />
     </div>
   );
 }

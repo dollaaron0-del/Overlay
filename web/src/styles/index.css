@@ -2286,21 +2286,13 @@ button.active {
   font-size: var(--fs-sm);
 }
 
-/* --- Vault entry form: "/tresor" — never touches the chat pipeline --- */
-
-.emmy2-vault-modal {
-  background: var(--c-surface);
-  border: 1px solid var(--c-border);
-  border-radius: var(--radius-md);
-  width: min(420px, 92vw);
-  max-height: 85vh;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  box-shadow: var(--shadow-popover);
-}
+/* --- Vault entry form: "/tresor" — never touches the chat pipeline.
+   Shares the draggable/resizable window chrome with .emmy2-topicwin
+   (same as TaskWindow/DashboardWindow), not a centered dialog. --- */
 
 .emmy2-vault-form {
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
@@ -2458,6 +2450,17 @@ button.active {
   font-weight: 600;
 }
 
+/* Kleiner Warn-Punkt statt Textzeile, rechtsbündig in der Kopfzeile wie
+   sonst der Auf-/Zuklapp-Caret. */
+.emmy2-model-limit-dot {
+  margin-left: auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--c-warning);
+  flex-shrink: 0;
+}
+
 .emmy2-input-row {
   display: flex;
   gap: var(--space-2);
@@ -2544,6 +2547,19 @@ button.active {
 .emmy2-bubble-working p {
   margin: 0;
   font-style: normal;
+  background: linear-gradient(
+    90deg,
+    var(--c-text-2) 0%,
+    var(--c-text-2) 38%,
+    var(--c-accent) 50%,
+    var(--c-text-2) 62%,
+    var(--c-text-2) 100%
+  );
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: emmy2-note-shimmer 2.4s ease-in-out infinite;
 }
 
 .emmy2-typing {
@@ -2581,9 +2597,25 @@ button.active {
   }
 }
 
+@keyframes emmy2-note-shimmer {
+  0% {
+    background-position: 220% 0;
+  }
+  100% {
+    background-position: -20% 0;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .emmy2-typing i {
     animation: none;
+  }
+
+  .emmy2-bubble-working p {
+    animation: none;
+    background: none;
+    -webkit-text-fill-color: unset;
+    color: var(--c-text-2);
   }
 }
 
@@ -3005,46 +3037,93 @@ button.active {
   color: var(--c-text);
 }
 
-/* Modelle-Widget: eine Zeile je Emmy-Spur (Modell + optional Fallback),
-   plus eine kleine Fußzeile mit der Konten-Übersicht der Emmy-Instanz. */
-.emmy2-model-widget {
+/* Modelle-Widget: ein einziger, immer sichtbarer Zwei-Positionen-Schalter
+   zwischen den beiden Claude-Abos. Kein Auf-/Zuklappen mehr. Block-Layout
+   wie .system-stats-widget (Kopfzeile trägt ihr eigenes margin-bottom) statt
+   eigenem Flex-Gap, sonst addiert sich der Abstand doppelt. */
+.emmy2-model-toggle-row {
   display: flex;
-  flex-direction: column;
+  align-items: center;
   gap: var(--space-1);
+  margin: 0 0 var(--space-2);
 }
 
-.emmy2-model-row {
+/* Gleiche Optik wie .system-stats-head/.emmy2-sidebar-section h4: Akzent-
+   Tick + Monospace-Uppercase — sonst wirkt "Abo" wie ein loses Label statt
+   wie die Widget-Überschrift, die es ist. */
+.emmy2-model-toggle-label {
   display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-  font-size: var(--fs-sm);
-}
-
-/* Manueller Modell-Wähler (Roadmap 5, Übergangslösung). */
-.emmy2-model-picker {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-0);
-  padding-bottom: var(--space-1);
-  margin-bottom: var(--space-1);
-  border-bottom: 1px solid var(--c-border);
-}
-
-.emmy2-model-picker label {
+  align-items: center;
+  gap: var(--space-1);
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
   font-size: var(--fs-xs);
+  font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.08em;
   color: var(--c-text-3);
 }
 
-.emmy2-model-picker select {
+.emmy2-model-toggle-label::before {
+  content: "";
+  flex-shrink: 0;
+  width: 2px;
+  height: 0.85em;
+  border-radius: 1px;
+  background: var(--c-accent);
+}
+
+/* Zwei-Kachel-Schalter über die volle Breite — Antippen einer Kachel
+   wechselt direkt auf das jeweilige Abo, ohne Zwischenschritt. */
+.emmy2-model-toggle {
+  position: relative;
+  display: flex;
+  width: 100%;
+  height: 32px;
+  padding: 2px;
   background: var(--c-bg);
   border: 1px solid var(--c-border);
-  border-radius: var(--radius-sm);
-  padding: var(--space-0) var(--space-1);
-  color: var(--c-text);
+  border-radius: var(--radius-md, 8px);
+}
+
+.emmy2-model-toggle-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: calc(50% - 2px);
+  height: calc(100% - 4px);
+  border-radius: calc(var(--radius-md, 8px) - 2px);
+  background: var(--c-accent);
+  transition: transform var(--motion-fast) var(--ease-tactile);
+}
+
+.emmy2-model-toggle-thumb.right {
+  transform: translateX(100%);
+}
+
+.emmy2-model-toggle-opt {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  line-height: 1;
   font-size: var(--fs-sm);
-  font-family: inherit;
+  font-weight: 600;
+  color: var(--c-text-3);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+}
+
+.emmy2-model-toggle-opt[aria-checked="true"] {
+  color: var(--c-on-solid);
+}
+
+.emmy2-model-toggle-opt:disabled {
+  cursor: default;
+  opacity: 0.6;
 }
 
 /* Modell der letzten Emmy-Antwort, direkt in der Widget-Überschrift —

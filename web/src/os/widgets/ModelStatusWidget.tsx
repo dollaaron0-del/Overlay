@@ -26,39 +26,19 @@ interface ModelStatus {
   pickable: string[];
 }
 
-/** "anthropic/claude-sonnet-5" -> "Claude Sonnet 5"; "google/gemini-3.1-flash" -> "Gemini 3.1 Flash". */
-function prettyModel(id: string | null): string {
-  if (!id) return "—";
-  const bare = id.includes("/") ? id.slice(id.indexOf("/") + 1) : id;
-  return bare
-    .replace(/^claude-/, "Claude ")
-    .replace(/^gemini-/, "Gemini ")
-    .replace(/^gpt-/, "GPT-")
-    .replace(/-/g, " ")
-    .replace(/\b(\w)/g, (m) => m.toUpperCase())
-    .replace(/\bAi\b/, "AI");
-}
-
-function relAge(seconds: number): string {
-  if (seconds < 90) return "gerade eben";
-  if (seconds < 3600) return `vor ${Math.round(seconds / 60)} min`;
-  return `vor ${Math.round(seconds / 3600)} h`;
-}
+/** Die beiden Claude-Abos, zwischen denen der Switch umschaltet. */
+const ABO_1 = "anthropic/claude-sonnet-5";
+const ABO_2 = "claude-cli2/claude-sonnet-5";
 
 /**
- * Sidebar-"Modelle"-Widget: welches Modell in welcher Emmy-Spur läuft
- * (Standard-Chat / wiederkehrende Checks / tiefe Recherche) plus eine
- * knappe, secret-freie Konten-Übersicht der Emmy-Instanz. Datenquelle:
- * GET /api/system/models (server/src/system-models.ts).
- *
- * Anders als SystemStatsWidget (dort ist ein Teil immer sichtbar) ist das
- * hier im Alltag selten wichtig genug, um dauerhaft Platz in der Sidebar zu
- * beanspruchen — komplett eingeklappt per Default, nur die Überschrift ist
- * sichtbar, Inhalt erst nach Klick.
+ * Sidebar-"Modelle"-Widget: ein einziger, immer sichtbarer Zwei-Positionen-
+ * Schalter zwischen den beiden Claude-Abos. Kein Auf-/Zuklappen, kein
+ * "Automatisch"-Modus mehr in der UI — Aaron wollte nur den direkten
+ * Hin-und-her-Wechsel, ohne Menü-Interaktion davor.
+ * Datenquelle: GET /api/system/models (server/src/system-models.ts).
  */
 export function ModelStatusWidget() {
   const [status, setStatus] = useState<ModelStatus | null>(null);
-  const [expanded, setExpanded] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const fetchStatus = () =>
@@ -70,7 +50,7 @@ export function ModelStatusWidget() {
     return () => clearInterval(interval);
   }, []);
 
-  const pickModel = async (model: string | null) => {
+  const pickModel = async (model: string) => {
     setSaving(true);
     try {
       await api.post("/api/system/model-override", { model });
@@ -82,99 +62,45 @@ export function ModelStatusWidget() {
     }
   };
 
+  const activeModel = status?.override ?? status?.lastAnswered?.model ?? ABO_1;
+  const isAbo2 = activeModel === ABO_2;
+
   return (
-    // Reuses .system-stats-widget's collapsible-header CSS (accent bar,
-    // uppercase label, caret) — same interaction pattern as SystemStatsWidget,
-    // just fully collapsed instead of partially.
-    <div className="os-widget system-stats-widget emmy2-model-widget">
-      <button
-        type="button"
-        className="system-stats-head"
-        aria-expanded={expanded}
-        onClick={() => setExpanded((v) => !v)}
-        title={expanded ? "Details ausblenden" : "Modell-Zuordnung einblenden"}
-      >
-        <span>Modelle</span>
+    <div className="os-widget emmy2-model-widget">
+      <div className="emmy2-model-toggle-row">
+        <span className="emmy2-model-toggle-label">Abo</span>
         {status?.claudeLimited ? (
           <span
-            className="emmy2-model-limit"
+            className="emmy2-model-limit-dot"
             title={`Claude am Limit seit ${new Date(status.claudeLimited.since).toLocaleString("de-DE")}${
               status.claudeLimited.resetHint ? ` · wieder ab ${status.claudeLimited.resetHint}` : ""
             }`}
-          >
-            🔴 Claude am Limit
-          </span>
-        ) : status?.lastAnswered ? (
-          <span
-            className="emmy2-model-head-current"
-            title={`Modell der letzten Emmy-Antwort im Overlay-Chat · ${relAge(
-              status.lastAnswered.ageSeconds,
-            )}`}
-          >
-            {prettyModel(status.lastAnswered.model)}
-          </span>
+          />
         ) : null}
-        <span className={`system-stats-caret${expanded ? " open" : ""}`} aria-hidden="true">
-          ▾
-        </span>
-      </button>
-
-      {expanded && !status && <p className="empty-hint">lädt…</p>}
-
-      {expanded && status && (
-        <>
-          <div className="emmy2-model-picker">
-            <label htmlFor="emmy2-model-select">Chat-Modell</label>
-            <select
-              id="emmy2-model-select"
-              value={status.override ?? ""}
-              disabled={saving}
-              onChange={(e) => void pickModel(e.target.value === "" ? null : e.target.value)}
-            >
-              <option value="">Automatisch (Standard + Fallback)</option>
-              {status.pickable.map((m) => (
-                <option key={m} value={m}>
-                  {prettyModel(m)}
-                </option>
-              ))}
-            </select>
-            {status.override ? (
-              <span className="emmy2-model-muted">fest gewählt — kein Auto-Fallback</span>
-            ) : null}
-          </div>
-          {status.lastAnswered ? (
-            <div className="emmy2-model-row">
-              <span className="emmy2-model-key">Zuletzt geantwortet</span>
-              <span className="emmy2-model-val">
-                {prettyModel(status.lastAnswered.model)}
-                <span className="emmy2-model-muted"> · {relAge(status.lastAnswered.ageSeconds)}</span>
-              </span>
-            </div>
-          ) : null}
-          {status.lanes.map((lane) => (
-            <div key={lane.key} className="emmy2-model-row">
-              <span className="emmy2-model-key">{lane.label}</span>
-              <span className="emmy2-model-val">
-                {prettyModel(lane.model)}
-                {lane.fallback ? (
-                  <span className="emmy2-model-muted"> · Fallback {prettyModel(lane.fallback)}</span>
-                ) : null}
-              </span>
-            </div>
-          ))}
-          {status.instance ? (
-            <div className="emmy2-model-foot">
-              {status.instance.claudeAccounts} Claude-Konto{status.instance.claudeAccounts === 1 ? "" : "s"} ·{" "}
-              {status.instance.geminiKeys} Gemini-Key{status.instance.geminiKeys === 1 ? "" : "s"}
-              {status.instance.stale ? (
-                <span className="emmy2-model-stale"> · Stand veraltet</span>
-              ) : (
-                <span className="emmy2-model-muted"> · {relAge(status.instance.ageSeconds)}</span>
-              )}
-            </div>
-          ) : null}
-        </>
-      )}
+      </div>
+      <div className="emmy2-model-toggle" role="radiogroup" aria-label="Claude-Abo wählen">
+        <span className={`emmy2-model-toggle-thumb${isAbo2 ? " right" : ""}`} />
+        <button
+          type="button"
+          className="emmy2-model-toggle-opt"
+          role="radio"
+          aria-checked={!isAbo2}
+          disabled={saving || !status}
+          onClick={() => void pickModel(ABO_1)}
+        >
+          1
+        </button>
+        <button
+          type="button"
+          className="emmy2-model-toggle-opt"
+          role="radio"
+          aria-checked={isAbo2}
+          disabled={saving || !status}
+          onClick={() => void pickModel(ABO_2)}
+        >
+          2
+        </button>
+      </div>
     </div>
   );
 }
