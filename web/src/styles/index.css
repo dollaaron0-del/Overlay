@@ -133,6 +133,16 @@ html {
      space past the app's actual content. The app manages its own internal
      scroll areas, so the document itself never needs to move. */
   overflow: hidden;
+  /* overflow:hidden alone doesn't stop it: iOS Safari (esp. installed-PWA
+     standalone mode) still lets touch drag the document into rubber-band
+     scroll past its edges, since overflow only governs scrollbar/wheel
+     scrolling, not the touch pan gesture on the root element. Pinning the
+     root to the viewport with position:fixed removes it from the part of
+     the render tree iOS considers "scrollable" at all, which is the only
+     thing that reliably stops the touch drag too. */
+  position: fixed;
+  inset: 0;
+  width: 100%;
 }
 
 body,
@@ -140,6 +150,7 @@ body,
   height: 100%;
   margin: 0;
   overflow: hidden;
+  overscroll-behavior: none;
 }
 
 body {
@@ -1344,6 +1355,14 @@ button.active {
 .emmy2-messages {
   scrollbar-width: none; /* Firefox */
   -ms-overflow-style: none; /* legacy Edge */
+  /* html/body are pinned with position:fixed so the page itself never
+     scrolls (see the iOS keyboard-drift fix above), but that alone doesn't
+     stop a swipe that hits *this* element's scroll boundary from chaining
+     up into a rubber-band drag of the pinned root — WebKit still treats
+     that as "the inner scroller is done, let the gesture propagate".
+     overscroll-behavior has to be set on the actual scrolling element,
+     not just its ancestor, to contain the gesture here. */
+  overscroll-behavior: contain;
 }
 
 .emmy2-center-stage::-webkit-scrollbar,
@@ -1370,8 +1389,8 @@ button.active {
   padding: var(--space-4) var(--space-3);
 }
 
-/* Die Eingabezeile steht IMMER an derselben Stelle: fester Bodenabstand
-   (12vh), alles darüber füllt der obere Spacer bzw. im Gespräch der
+/* Die Eingabezeile steht IMMER an derselben Stelle: fester Bodenabstand,
+   alles darüber füllt der obere Spacer bzw. im Gespräch der
    Thread. So springt das Feld nicht, wenn der erste Verlauf startet. */
 .emmy2-center-stage::before {
   content: "";
@@ -1381,7 +1400,7 @@ button.active {
 .emmy2-center-stage::after {
   content: "";
   flex: none;
-  height: 12vh;
+  height: calc(3vh + env(safe-area-inset-bottom));
 }
 
 .emmy2-center-input-wrap {
@@ -1433,6 +1452,7 @@ button.active {
      before it finally scrolls internally (pasted wall of text). */
   max-height: 50vh;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .emmy2-center-textarea:focus {
@@ -2480,7 +2500,7 @@ button.active {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: var(--space-2);
+  padding: var(--space-1);
 }
 
 .emmy2-textarea {
@@ -2492,13 +2512,14 @@ button.active {
   color: var(--c-text);
   font-size: var(--fs-base);
   font-family: inherit;
-  padding: var(--space-3);
+  line-height: 1.3;
+  padding: var(--space-1) var(--space-3);
   resize: vertical;
 }
 
 .emmy2-send {
   flex-shrink: 0;
-  padding: var(--space-3);
+  padding: var(--space-1) var(--space-3);
   font-size: var(--fs-base);
   font-weight: 600;
   background: var(--c-accent-active);
