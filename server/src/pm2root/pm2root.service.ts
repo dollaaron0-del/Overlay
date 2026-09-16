@@ -36,9 +36,62 @@ const FAILURE_COOLDOWN_MS = 60_000;
 const lastFailureAt = new Map<string, number>();
 const lastKnownStatus = new Map<string, Pm2RootStatus>();
 
+// The failure cooldown above only covers *broken* setups. A working one was
+// just as wasteful: every status tick (3s, per connected tab) shelled out its
+// own `sudo pm2 jlist`, and pm2's CLI is a full node process — ~40 spawns/min
+// with two kiosk tabs open, which is a large part of this box's idle load
+// (2026-09-16). `jlist` returns every process at once, so one call can serve
+// every name and every client: cache the parsed list briefly and let
+// concurrent callers share a single in-flight call. Mutating actions drop the
+// cache so the UI still reflects a restart immediately.
+const SUCCESS_TTL_MS = 5_000;
+let cachedList: { at: number; list: Pm2JlistEntry[] } | null = null;
+let inFlight: Promise<JlistResult> | null = null;
+
 interface Pm2JlistEntry {
   name?: string;
   pm2_env?: { status?: string };
+}
+
+type JlistResult =
+  | { ok: true; list: Pm2JlistEntry[] }
+  // `cooldown` separates "the privileged call itself failed" (worth backing
+  // off from, the 1GB-mailbox case) from "it ran but printed nonsense", which
+  // retrying cannot make worse.
+  | { ok: false; cooldown: boolean };
+
+function invalidateJlistCache(): void {
+  cachedList = null;
+}
+
+async function fetchJlist(): Promise<JlistResult> {
+  if (cachedList && Date.now() - cachedList.at < SUCCESS_TTL_MS) {
+    return { ok: true, list: cachedList.list };
+  }
+  if (inFlight) return inFlight;
+
+  const pending = (async (): Promise<JlistResult> => {
+    const result = await runCommand("sudo", [PM2_BIN, "jlist"], { timeoutMs: STATUS_TIMEOUT_MS }).catch(() => null);
+    if (!result || result.exitCode !== 0) return { ok: false, cooldown: true };
+
+    let list: unknown;
+    try {
+      list = JSON.parse(result.stdout);
+    } catch {
+      return { ok: false, cooldown: false };
+    }
+    if (!Array.isArray(list)) return { ok: false, cooldown: false };
+
+    cachedList = { at: Date.now(), list: list as Pm2JlistEntry[] };
+    return { ok: true, list: cachedList.list };
+  })();
+
+  inFlight = pending;
+  try {
+    return await pending;
+  } finally {
+    if (inFlight === pending) inFlight = null;
+  }
 }
 
 /**
@@ -56,23 +109,17 @@ export async function pm2RootStatus(name: string): Promise<Pm2RootStatus> {
     return lastKnownStatus.get(name) ?? "unknown";
   }
 
-  const result = await runCommand("sudo", [PM2_BIN, "jlist"], { timeoutMs: STATUS_TIMEOUT_MS }).catch(() => null);
-  if (!result || result.exitCode !== 0) {
-    lastFailureAt.set(name, Date.now());
-    lastKnownStatus.set(name, "unknown");
+  const jlist = await fetchJlist();
+  if (!jlist.ok) {
+    if (jlist.cooldown) {
+      lastFailureAt.set(name, Date.now());
+      lastKnownStatus.set(name, "unknown");
+    }
     return "unknown";
   }
   lastFailureAt.delete(name);
 
-  let list: unknown;
-  try {
-    list = JSON.parse(result.stdout);
-  } catch {
-    return "unknown";
-  }
-  if (!Array.isArray(list)) return "unknown";
-
-  const entry = (list as Pm2JlistEntry[]).find((p) => p?.name === name);
+  const entry = jlist.list.find((p) => p?.name === name);
   const status = entry ? mapState(entry.pm2_env?.status) : "stopped";
   lastKnownStatus.set(name, status);
   return status;
@@ -97,6 +144,7 @@ function mapState(status: string | undefined): Pm2RootStatus {
 export async function pm2RootAction(name: string, action: "start" | "stop" | "restart"): Promise<void> {
   assertValidName(name);
   const result = await runCommand("sudo", [PM2_BIN, action, name], { timeoutMs: ACTION_TIMEOUT_MS });
+  invalidateJlistCache();
   if (result.exitCode !== 0) {
     throw new Error(
       `sudo pm2 ${action} ${name} fehlgeschlagen (exit ${result.exitCode}): ${result.stderr.slice(0, 500) || 'siehe docs/DEPLOYMENT.md, Abschnitt "PM2-Prozesse unter fremdem User" (sudoers-Einrichtung)'}`,
