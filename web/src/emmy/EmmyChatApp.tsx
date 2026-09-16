@@ -222,7 +222,7 @@ interface PendingAttachment {
   originalName: string;
 }
 
-function fileToBase64(file: File): Promise<string> {
+function fileToBase64(file: File | Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
@@ -233,6 +233,47 @@ function fileToBase64(file: File): Promise<string> {
     reader.onerror = () => reject(reader.error);
     reader.readAsDataURL(file);
   });
+}
+
+const MAX_IMAGE_DIMENSION = 1800;
+const IMAGE_JPEG_QUALITY = 0.85;
+// Below this, re-encoding rarely wins and just costs a canvas round-trip.
+const SKIP_COMPRESSION_UNDER_BYTES = 300 * 1024;
+
+/**
+ * Full-res iPad camera photos (10-15MB HEIC/JPEG) sent over a flaky mobile
+ * connection were getting the upload aborted mid-transfer (server log:
+ * "BadRequestError: request aborted" in body-parser) — the client then shows
+ * "Gespeichert, aber nicht an Emmy gesendet" with no way to retry. Shrinking
+ * the payload client-side before it ever hits fetch() cuts transfer time
+ * enough that the connection survives. GIFs are left alone so animation
+ * isn't flattened to a single frame.
+ */
+async function compressImageFile(file: File): Promise<{ dataBase64: string; mimeType: string }> {
+  const original = async () => ({ dataBase64: await fileToBase64(file), mimeType: file.type || "application/octet-stream" });
+  if (file.type === "image/gif" || file.size <= SKIP_COMPRESSION_UNDER_BYTES) return original();
+  try {
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, MAX_IMAGE_DIMENSION / Math.max(bitmap.width, bitmap.height));
+    const width = Math.round(bitmap.width * scale);
+    const height = Math.round(bitmap.height * scale);
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("no-2d-context");
+    ctx.drawImage(bitmap, 0, 0, width, height);
+    bitmap.close();
+    const blob = await new Promise<Blob>((resolve, reject) =>
+      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("toBlob-failed"))), "image/jpeg", IMAGE_JPEG_QUALITY),
+    );
+    // A source that's already a small/optimized JPEG can come back larger
+    // once re-encoded — only use the compressed copy if it's actually smaller.
+    if (blob.size >= file.size) return original();
+    return { dataBase64: await fileToBase64(blob), mimeType: "image/jpeg" };
+  } catch {
+    return original();
+  }
 }
 
 function IconCheck() {
@@ -722,11 +763,10 @@ export function EmmyChatApp({ onOpenProject }: { onOpenProject?: (projectId: str
     try {
       const next: PendingAttachment[] = [];
       for (const file of Array.from(files)) {
-        next.push({
-          dataBase64: await fileToBase64(file),
-          mimeType: file.type || "application/octet-stream",
-          originalName: file.name,
-        });
+        const { dataBase64, mimeType } = file.type.startsWith("image/")
+          ? await compressImageFile(file)
+          : { dataBase64: await fileToBase64(file), mimeType: file.type || "application/octet-stream" };
+        next.push({ dataBase64, mimeType, originalName: file.name });
       }
       setPending((prev) => [...prev, ...next].slice(0, 10));
     } catch {
