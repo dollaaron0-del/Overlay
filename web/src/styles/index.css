@@ -127,12 +127,19 @@ html {
      when the on-screen keyboard opens, which used to clip/hide the bottom
      of full-height panels like the project terminal behind the keyboard. */
   height: var(--app-vh, 100%);
+  /* Without this, iOS auto-scrolls the whole document to keep a focused
+     input above the keyboard, dragging position:fixed elements (e.g. the
+     "Emmy" sidebar trigger) out of their pinned spot and exposing empty
+     space past the app's actual content. The app manages its own internal
+     scroll areas, so the document itself never needs to move. */
+  overflow: hidden;
 }
 
 body,
 #root {
   height: 100%;
   margin: 0;
+  overflow: hidden;
 }
 
 body {
