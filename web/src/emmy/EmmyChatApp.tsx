@@ -2553,7 +2553,7 @@ function VaultEntryModal({ onClose }: { onClose: () => void }) {
     window.addEventListener("pointerup", onUp);
   };
 
-  const save = async () => {
+  const save = async (overwrite = false) => {
     const trimmedSite = site.trim();
     if (!trimmedSite || !password) return;
     setSaving(true);
@@ -2564,12 +2564,25 @@ function VaultEntryModal({ onClose }: { onClose: () => void }) {
         username: username.trim() || undefined,
         password,
         note: note.trim() || undefined,
+        overwrite,
       });
       setSavedFor(trimmedSite);
       setPassword("");
       setTimeout(onClose, 1400);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Speichern fehlgeschlagen.");
+      // 409 = server refused because an entry for this site already exists
+      // (see vault.routes.ts / vault-put.sh) — ask once instead of silently
+      // clobbering it or just showing a generic error.
+      if (err instanceof ApiError && err.status === 409) {
+        if (window.confirm(`Für „${trimmedSite}" existiert schon ein Eintrag. Überschreiben?`)) {
+          setSaving(false);
+          await save(true);
+          return;
+        }
+        setError("Nicht gespeichert — Eintrag existiert schon.");
+      } else {
+        setError(err instanceof ApiError ? err.message : "Speichern fehlgeschlagen.");
+      }
     } finally {
       setSaving(false);
     }
