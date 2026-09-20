@@ -10,13 +10,34 @@ import { useEffect } from "react";
  * a CSS var that `--app-vh` consumers (see styles/index.css) use instead
  * of a bare `100%`.
  */
+// iPad shows a thin QuickType/shortcut suggestion bar above an attached
+// hardware keyboard as soon as a text field is focused — that's a real
+// visualViewport shrink (~50-70px), not the software keyboard, but it used
+// to trigger the exact same full-app reflow, yanking the composer upward
+// on every tap even though there's no on-screen keyboard to make room for.
+// A real software keyboard shrinks the viewport by several hundred px, so
+// a threshold well above the shortcut bar but below that separates the two.
+const KEYBOARD_SHRINK_THRESHOLD_PX = 120;
+
 export function useDynamicViewportHeight(): void {
   useEffect(() => {
     const viewport = window.visualViewport;
+    let baseHeight: number | undefined;
 
     const setHeight = () => {
       const height = viewport?.height ?? window.innerHeight;
-      document.documentElement.style.setProperty("--app-vh", `${height}px`);
+      if (baseHeight === undefined || height > baseHeight) {
+        baseHeight = height;
+      }
+      const shrink = baseHeight - height;
+      const effective =
+        shrink > 0 && shrink < KEYBOARD_SHRINK_THRESHOLD_PX ? baseHeight : height;
+      document.documentElement.style.setProperty("--app-vh", `${effective}px`);
+    };
+
+    const resetBaseline = () => {
+      baseHeight = undefined;
+      setHeight();
     };
 
     // iPad sometimes collapses the on-screen keyboard down to the thin
@@ -36,7 +57,7 @@ export function useDynamicViewportHeight(): void {
     setHeight();
     viewport?.addEventListener("resize", setHeight);
     viewport?.addEventListener("scroll", setHeight);
-    window.addEventListener("orientationchange", setHeight);
+    window.addEventListener("orientationchange", resetBaseline);
     // Fallback for browsers without visualViewport support.
     window.addEventListener("resize", setHeight);
     document.addEventListener("focusin", scheduleSettle);
@@ -46,7 +67,7 @@ export function useDynamicViewportHeight(): void {
       if (settleTimer !== undefined) clearTimeout(settleTimer);
       viewport?.removeEventListener("resize", setHeight);
       viewport?.removeEventListener("scroll", setHeight);
-      window.removeEventListener("orientationchange", setHeight);
+      window.removeEventListener("orientationchange", resetBaseline);
       window.removeEventListener("resize", setHeight);
       document.removeEventListener("focusin", scheduleSettle);
       document.removeEventListener("focusout", scheduleSettle);

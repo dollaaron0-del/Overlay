@@ -22,7 +22,6 @@ import { ModelStatusWidget } from "../os/widgets/ModelStatusWidget";
 import { BackupWidget } from "../os/widgets/BackupWidget";
 import { TerminalPanel } from "../terminal/TerminalPanel";
 import { SettingsApp } from "../settings/SettingsApp";
-import { EmmyAvatar, classifyActivityKind } from "./EmmyAvatar";
 
 
 function downloadFilenameFor(chatTitle: string, at: string): string {
@@ -1715,7 +1714,6 @@ function ProgressMeta({
 function ActivityBubble({ activity, now }: { activity: EmmyActivity; now: number }) {
   return (
     <div className="emmy2-bubble emmy2-bubble-emmy emmy2-bubble-working">
-      <EmmyAvatar kind={classifyActivityKind(activity.note)} />
       <p>{activity.note}</p>
       <ProgressMeta sourcesSearched={activity.sourcesSearched} knowledgeLevel={activity.knowledgeLevel} />
       <span className="emmy2-bubble-time">{formatSince(activity.since, now)}</span>

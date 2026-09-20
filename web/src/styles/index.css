@@ -1400,7 +1400,11 @@ button.active {
 .emmy2-center-stage::after {
   content: "";
   flex: none;
-  height: calc(3vh + env(safe-area-inset-bottom));
+  /* The 3vh here used to be reserve for a virtual keyboard nudging the
+     composer up. Aaron's iPad always uses an external keyboard, so there's
+     no on-screen keyboard to avoid — the only real floor is the actual
+     hardware safe area (home indicator). */
+  height: env(safe-area-inset-bottom);
 }
 
 .emmy2-center-input-wrap {
