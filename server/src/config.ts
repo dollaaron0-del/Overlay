@@ -159,6 +159,27 @@ const schema = z.object({
   // with a clear "nicht konfiguriert" error, but the message stays saved.
   OPENCLAW_HOOK_URL: z.string().default(""),
   OPENCLAW_HOOK_TOKEN: z.string().default(""),
+  // Feature-flagged alternative path for the interactive general chat only
+  // (task/spinoff chats + all scheduler ticks stay hard on OPENCLAW_HOOK_URL
+  // above): POST to the Gateway's OpenAI-compatible `/v1/chat/completions`
+  // with stream:true instead of the isolated-turn `/hooks/agent` endpoint,
+  // to avoid a cold CLI start on every message. Unlike OPENCLAW_HOOK_TOKEN
+  // (a narrowly-scoped hooks.token, restricted to specific session-key
+  // prefixes), this MUST be the Gateway's shared auth secret
+  // (gateway.auth.token) — the chat-completions endpoint does not support a
+  // narrower scope for shared-secret auth, so this token grants full
+  // operator/admin access to the Gateway. Accepted tradeoff 2026-09-15, see
+  // tasks/overlay-chat-completions-migration/PLAN.md. Empty = feature stays
+  // off and general chat keeps using the hooks path.
+  // z.coerce.boolean() war hier falsch: Boolean("false") === true, das Flag stand
+  // also trotz OPENCLAW_CHAT_COMPLETIONS_ENABLED=false dauerhaft an (16.09.2026).
+  // Gleiches Parsing wie AUTH_DISABLED oben.
+  OPENCLAW_CHAT_COMPLETIONS_ENABLED: z
+    .string()
+    .default("")
+    .transform((v) => v === "1" || v.toLowerCase() === "true"),
+  OPENCLAW_CHAT_COMPLETIONS_URL: z.string().default("http://127.0.0.1:18788/v1/chat/completions"),
+  OPENCLAW_GATEWAY_TOKEN: z.string().default(""),
   // Token-authenticated automation API (/api/automation/*) — lets OpenClaw
   // (or any other script) start/stop/restart/deploy projects and trigger a
   // backup/scan, e.g. from a chat command. Deliberately separate from the

@@ -34,13 +34,14 @@ import {
 } from "./emmy-categorize.js";
 import type { EmmyCategory, EmmyChat, EmmyMessage, EmmyResearchPhase } from "@overlay/shared";
 import { sendEmmyHookTurnWithFallback } from "../openclaw/openclaw-webhook.js";
+import { sendEmmyChatCompletionsTurn } from "../openclaw/openclaw-chat-completions.js";
 import { saveEmmyAttachments, attachmentsDir } from "./emmy-attachments.js";
 import { resolveSafePath, UnsafePathError } from "../files/safe-path.js";
 import { indexMessageForMemory, retrieveMemory, purgeMessagesFromMemory } from "./emmy-memory.js";
-import { buildEmmyTurnMessage, sessionKeyFor, turnModelFor } from "./emmy-turn-message.js";
+import { buildEmmyTurnMessage, buildEmmyChatCompletionsMessage, sessionKeyFor, turnModelFor } from "./emmy-turn-message.js";
 import { getModelOverride } from "../system/model-override.js";
 import { resolveChatRouting, type ResolvedChatRouting } from "./model-routing.js";
-import { getClaudeLimit, noteTurnDispatched } from "./claude-limit-state.js";
+import { getClaudeLimit, noteTurnDispatched, noteAnsweredModel } from "./claude-limit-state.js";
 import { resetGeneralChat } from "./emmy-conversation-reset.js";
 import { getTasksPanel } from "./tasks-panel.js";
 
@@ -705,8 +706,54 @@ emmySendRouter.post("/:id/messages", async (req, res) => {
   // noteTurnDispatched lives right next to the actual send (not earlier) so
   // it reflects the model of the turn that really went out — relevant below,
   // where a busy chat can defer that send by several retries.
+  // Feature-flagged /v1/chat/completions path (2026-09-15, see
+  // tasks/overlay-chat-completions-migration/PLAN.md): general chat only,
+  // and only outside the Claude-limit plan-only degrade — that path relies
+  // on the model self-reporting a claudeResetHint via the hooks callback
+  // protocol, which the completions path doesn't carry yet.
+  const useChatCompletionsPath = config.OPENCLAW_CHAT_COMPLETIONS_ENABLED && chat.kind !== "task" && !chatRouting?.planOnly;
+
   const dispatch = async () => {
     await noteTurnDispatched(chat.id, routedModel);
+    if (useChatCompletionsPath) {
+      try {
+        const ccMessage = buildEmmyChatCompletionsMessage(text, memoryHits, {
+          isFirstMessage: effectiveIsFirstMessage,
+          attachmentPaths,
+        });
+        const result = await sendEmmyChatCompletionsTurn(sessionKeyFor(chat.id), ccMessage, routedModel);
+        // The hooks path stays silent when the agent's own turn resolves to
+        // nothing worth showing (logged Gateway-side as "hook agent run
+        // completed without announcement") — no callback fires, so no
+        // message ever appears. /v1/chat/completions can't do that: it's a
+        // synchronous HTTP response, so the Gateway substitutes this exact
+        // literal ("No response from OpenClaw.", see resolveAgentResponseText
+        // in its openai-http dist bundle) instead of an empty body. Without
+        // this check that placeholder was surfacing as a visible, confusing
+        // reply on 2026-09-19 right after go-live. Match the hooks path's
+        // silence instead of showing it.
+        if (result.text.trim() !== "No response from OpenClaw.") {
+          const reply = await appendMessage(chat.id, "emmy", result.text, undefined, false, false, result.model);
+          publishEmmyMessage(reply);
+          void indexMessageForMemory(reply, chat.title).catch(() => {});
+        }
+        // Unconditional: result.model is undefined whenever the Gateway only
+        // echoed the agent target (the normal case on this path). Calling it
+        // anyway clears this chat's pending asked-model marker at the right
+        // moment; with undefined it makes no limit inference.
+        await noteAnsweredModel(chat.id, result.model, undefined);
+        markIdle(chat.id);
+        return;
+      } catch (err) {
+        // Fall through to the hooks path below — same reasoning as PLAN.md
+        // phase 3's "Fallback bei Streamabbruch": a broken completions call
+        // must not just fail the message outright while the proven path
+        // still works.
+        console.error(
+          `[emmy] chat/completions turn for ${chat.id} failed, falling back to hooks path: ${(err as Error).message}`,
+        );
+      }
+    }
     await sendEmmyHookTurnWithFallback(
       sessionKeyFor(chat.id),
       name,

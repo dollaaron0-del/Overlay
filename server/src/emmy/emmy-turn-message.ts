@@ -69,6 +69,55 @@ export interface EmmyTurnMessageOptions {
 }
 
 /**
+ * Builds the message for a /v1/chat/completions turn (openclaw-chat-
+ * completions.ts) — the feature-flagged, warm-session alternative to
+ * buildEmmyTurnMessage below, general chat only. Deliberately much shorter:
+ * no "So antwortest du" callback protocol (the reply comes back directly on
+ * this same HTTP call, there's nothing to POST anywhere), and — unlike the
+ * isolated hook turn, which gets a fresh CLI process and no memory of its own
+ * — the Gateway keeps this sessionKey's CLI session warm across messages, so
+ * a follow-up doesn't need recentMessages replayed into the prompt again;
+ * the model already has them in its own context. Only the very first message
+ * of a chat gets memory hits + formatting guidance.
+ */
+export function buildEmmyChatCompletionsMessage(
+  userText: string,
+  memoryHits: MemoryHit[],
+  opts: { isFirstMessage?: boolean; attachmentPaths?: { abs: string; name: string }[] } = {},
+): string {
+  const isFirstMessage = opts.isFirstMessage ?? true;
+  const attachmentPaths = opts.attachmentPaths ?? [];
+  const lines: string[] = [];
+
+  if (isFirstMessage) {
+    lines.push(
+      "[Overlay] Du bist Emmy, im allgemeinen Chat mit Aaron. Antworte auf Deutsch, direkt und im Ton eines echten Chats — ein bis drei Sätze reichen für die meisten Antworten, nur bei einer klar umfangreichen Anfrage ausführlich. Diese Unterhaltung läuft technisch als durchgehende Session: du musst frühere Nachrichten nicht zusammenfassen, sie stehen bereits in deinem Kontext.",
+    );
+    if (memoryHits.length > 0) {
+      lines.push("");
+      lines.push("--- Möglicherweise relevante frühere Gespräche (auch aus anderen/gelöschten Chats) ---");
+      for (const hit of memoryHits) {
+        const when = new Date(hit.at).toLocaleString("de-DE");
+        lines.push(`[${hit.chatTitle}, ${when}] ${truncateForPrompt(hit.snippet, PROMPT_LINE_MAX_CHARS)}`);
+      }
+    }
+    lines.push("");
+    lines.push(
+      `Formatier mit Markdown, wenn's klarer wird (Tabellen, \`\`\`mermaid mit mindmap/flowchart TD, \`\`\`chart mit {"type":"bar"|"line","series":[...]}, LaTeX in $$...$$). Shell-Befehle für Aaron in einen eigenen \`\`\`bash-Block (ein Befehl, keine Kommentare davor) — nur so bekommt er im Overlay den "In Terminal"-Knopf.`,
+    );
+    lines.push("");
+    lines.push("--- Aarons Nachricht ---");
+  }
+  lines.push(userText || "(keine Textnachricht, siehe Anhänge)");
+  if (attachmentPaths.length > 0) {
+    lines.push("");
+    lines.push("Angehängte Dateien (mit deinen Tools direkt lesbar):");
+    for (const a of attachmentPaths) lines.push(`- ${a.abs}  („${a.name}")`);
+  }
+  return lines.join("\n");
+}
+
+/**
  * Builds the prompt for an isolated OpenClaw agent turn. It carries
  * everything the turn needs to answer AND to post its reply back into the
  * right chat — the inbound token is included here because the agent process
