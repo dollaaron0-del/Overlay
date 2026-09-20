@@ -57,7 +57,11 @@ export const defaultDeps: EmmyMemoryDeps = {
   embed: generateOllamaEmbedding,
   caption: async (baseUrl, model, imageBase64, timeoutMs) => {
     const prompt = "Beschreibe kurz und knapp auf Deutsch, was auf diesem Bild zu sehen ist.";
-    return generateOllamaCompletion(baseUrl, model, prompt, timeoutMs, undefined, [imageBase64]);
+    // keep_alive 0: the vision model unloads right after captioning. Captions are
+    // rare and the very next step needs the embedding model — leaving the vision
+    // model resident would evict it (OLLAMA_MAX_LOADED_MODELS=1) and blow the
+    // 15s embedding timeout.
+    return generateOllamaCompletion(baseUrl, model, prompt, timeoutMs, undefined, [imageBase64], 0);
   },
 };
 

@@ -12,6 +12,12 @@ export async function generateOllamaCompletion(
   format?: "json",
   /** Base64-encoded images (no data-URI prefix), for a vision-capable model. */
   images?: string[],
+  /**
+   * Ollama's keep_alive. Omitted means Ollama's default (5 min resident).
+   * Pass 0 for one-shot models that must not squat VRAM afterwards — with
+   * OLLAMA_MAX_LOADED_MODELS=1 a resident model evicts every other one.
+   */
+  keepAlive?: string | number,
 ): Promise<string> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
@@ -27,6 +33,7 @@ export async function generateOllamaCompletion(
         stream: false,
         ...(format ? { format } : {}),
         ...(images && images.length > 0 ? { images } : {}),
+        ...(keepAlive !== undefined ? { keep_alive: keepAlive } : {}),
       }),
       signal: controller.signal,
     });
