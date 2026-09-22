@@ -68,8 +68,13 @@ async function persist(): Promise<void> {
   }
 }
 
-/** Rough parse of an agent-supplied reset hint ("14:30", "in 2h", "resets in 45 minutes") into an absolute expiry. */
-function expiryFromHint(hint: string | undefined): number {
+/**
+ * Rough parse of a reset hint ("14:30", "in 2h", "resets in 45 minutes", or
+ * Claude's own "resets 1pm (Europe/Berlin)" / "resets 1:30pm") into an
+ * absolute expiry. Clock times are read in the server's local zone, which is
+ * Europe/Berlin — the same zone Claude names in its limit message.
+ */
+export function expiryFromHint(hint: string | undefined): number {
   const now = Date.now();
   if (!hint) return now + DEFAULT_TTL_MS;
   const h = hint.toLowerCase();
@@ -80,6 +85,17 @@ function expiryFromHint(hint: string | undefined): number {
     const unit = rel[2];
     const ms = /^m(in)?/.test(unit) || unit.startsWith("minute") || unit.startsWith("minuten") ? n * 60_000 : n * 3_600_000;
     return Math.min(now + Math.max(ms, 60_000) + 60_000, now + MAX_TTL_MS);
+  }
+
+  const ampm = h.match(/\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/);
+  if (ampm) {
+    let hours = Number(ampm[1]) % 12;
+    if (ampm[3] === "pm") hours += 12;
+    const target = new Date();
+    target.setHours(hours, Number(ampm[2] ?? 0), 0, 0);
+    let t = target.getTime();
+    if (t <= now) t += 24 * 3_600_000;
+    return Math.min(t + 60_000, now + MAX_TTL_MS);
   }
 
   const clock = h.match(/\b(\d{1,2}):(\d{2})\b/);
@@ -152,4 +168,28 @@ export function getClaudeLimitSync(): ClaudeLimitState {
     void persist();
   }
   return state;
+}
+
+/**
+ * General chat: both subscriptions answered with a rate limit. `expiresAtMs`
+ * is when the earlier of the two is expected back — the resume tick probes
+ * again from then on.
+ */
+export async function markBothClaudeAbosLimited(resetHint: string | null, expiresAtMs: number): Promise<void> {
+  await ensureLoaded();
+  state = {
+    limited: true,
+    since: state.limited && state.since ? state.since : new Date().toISOString(),
+    resetHint,
+    expiresAt: new Date(expiresAtMs).toISOString(),
+  };
+  await persist();
+}
+
+/** A Claude subscription just answered — whatever limit was recorded is over. */
+export async function clearClaudeLimit(): Promise<void> {
+  await ensureLoaded();
+  if (!state.limited) return;
+  state = { ...CLEAR };
+  await persist();
 }

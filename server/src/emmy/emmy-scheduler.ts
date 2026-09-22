@@ -1,10 +1,11 @@
 import { config } from "../config.js";
 import type { EmmyChat, EmmyMessage } from "@overlay/shared";
 import { appendMessage, listChats, listMessages, updateChat } from "./emmy-store.js";
-import { buildEmmyTurnMessage, sessionKeyFor, turnModelFor } from "./emmy-turn-message.js";
+import { buildEmmyTurnMessage, buildEmmyChatCompletionsMessage, sessionKeyFor, turnModelFor } from "./emmy-turn-message.js";
 import { sendEmmyHookTurnWithFallback } from "../openclaw/openclaw-webhook.js";
 import { publishEmmyMessage } from "./emmy-bus.js";
-import { markWorking, isWorking } from "./emmy-activity.js";
+import { markWorking, markIdle, isWorking } from "./emmy-activity.js";
+import { runGeneralChatTurn, BothAbosLimitedError } from "./general-chat-turn.js";
 import { appendAuditEntry } from "../audit/audit-log.js";
 import { loadRoutingCatalog } from "./model-routing.js";
 import { getClaudeLimit } from "./claude-limit-state.js";
@@ -382,6 +383,47 @@ export async function runStalledResearchWatchdogTick(): Promise<{ redispatched: 
  * disk (emmy-chats.json + claude-limit.json), not in any in-memory process
  * that a restart could wipe.
  */
+/**
+ * General chat paused because both Claude Abos were at their limit
+ * (emmy.routes.ts): sends every message Aaron wrote since the pause as one
+ * turn. Still limited → stays paused silently, the next tick tries again.
+ */
+async function resendPausedGeneralChat(chat: EmmyChat): Promise<void> {
+  try {
+    const from = chat.claudeLimitPendingFrom;
+    const messages = await listMessages(chat.id);
+    const pending = from ? messages.filter((m) => m.role === "me" && m.at >= from) : [];
+    if (!from || pending.length === 0) {
+      await updateChat(chat.id, { claudeLimitPausedAt: null, claudeLimitPendingFrom: null });
+      return;
+    }
+    const since = new Date(from).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Berlin" });
+    const text = `[Automatisch nachgereicht — beide Claude-Abos waren am Limit. Aarons Nachricht(en) seit ${since}:]\n\n${pending
+      .map((m) => m.text)
+      .join("\n\n")}`;
+    await runGeneralChatTurn({
+      chatId: chat.id,
+      chatTitle: chat.title,
+      sessionKey: sessionKeyFor(chat.id),
+      message: buildEmmyChatCompletionsMessage(text, [], { isFirstMessage: false }),
+      history: messages.filter((m) => m.at < from),
+    });
+    await updateChat(chat.id, { claudeLimitPausedAt: null, claudeLimitPendingFrom: null });
+  } catch (err) {
+    if (err instanceof BothAbosLimitedError) return; // still limited — stays paused
+    console.error(`[emmy-scheduler] resending paused general chat failed: ${(err as Error).message}`);
+    await updateChat(chat.id, { claudeLimitPausedAt: null, claudeLimitPendingFrom: null });
+    const note = await appendMessage(
+      chat.id,
+      "emmy",
+      `Ich wollte deine Nachricht nachschicken, sobald ein Abo frei ist — das ist aber schiefgegangen (${(err as Error).message}). Schreib sie bitte einfach nochmal.`,
+    );
+    publishEmmyMessage(note);
+  } finally {
+    markIdle(chat.id);
+  }
+}
+
 export async function runClaudeLimitResumeTick(): Promise<{ resumed: string[]; stillLimited: boolean }> {
   const chats = await listChats();
   const paused = chats.filter((chat) => chat.claudeLimitPausedAt && chat.status !== "done");
@@ -393,6 +435,15 @@ export async function runClaudeLimitResumeTick(): Promise<{ resumed: string[]; s
     try {
       // See runRecurringTasksTick's isWorking guard — same lock collision risk.
       if (isWorking(chat.id)) continue;
+      if (chat.kind !== "task") {
+        // General chat: resend what Aaron wrote during the pause. Not awaited —
+        // a real turn can run for minutes and this tick is driven by a
+        // short-lived timer request.
+        markWorking(chat.id, "Ein Claude-Abo ist wieder frei — ich schicke deine Nachricht jetzt los…");
+        void resendPausedGeneralChat(chat);
+        resumed.push(chat.id);
+        continue;
+      }
       const recentMessages = (await listMessages(chat.id)).slice(-config.EMMY_MEMORY_RECENT_MESSAGES);
       const userText = `[Automatische Fortsetzung] Das Claude-Kontingent ist wieder verfügbar. Bitte diese Recherche wie ursprünglich vereinbart fortsetzen bzw. abschließen.`;
       const prompt = buildEmmyTurnMessage(chat.title, chat.kind, chat.id, userText, recentMessages, chat.category, chat.researchPhase, {

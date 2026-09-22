@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { aboOfModel, getAboLimit, getLastAnsweredAbo } from "./emmy/abo-state.js";
 import { getSystemStats } from "./system-stats.js";
 import { runCommand } from "./security/run-tool.js";
 import { appendAuditEntry } from "./audit/audit-log.js";
@@ -39,8 +40,21 @@ systemRouter.get("/network", (_req, res) => {
 // Emmy gateway (from data/model-status.json, refreshed by
 // deploy/model-status-snapshot.sh). See system-models.ts.
 systemRouter.get("/models", async (_req, res) => {
-  const [status, override] = await Promise.all([getModelStatus(), getModelOverride()]);
-  res.json({ ...status, override, pickable: PICKABLE_MODELS });
+  const [status, override, lastAnswered, limit1, limit2] = await Promise.all([
+    getModelStatus(),
+    getModelOverride(),
+    getLastAnsweredAbo(),
+    getAboLimit(1),
+    getAboLimit(2),
+  ]);
+  // General-chat Abo view (general-chat-turn.ts): which one goes first, which
+  // one really answered last, and which is at its limit until when.
+  const abos = {
+    preferred: aboOfModel(override) ?? 1,
+    lastAnswered: lastAnswered ? { abo: lastAnswered.abo, at: lastAnswered.at } : null,
+    limitedUntil: { 1: limit1?.until ?? null, 2: limit2?.until ?? null },
+  };
+  res.json({ ...status, override, pickable: PICKABLE_MODELS, abos });
 });
 
 // Manual model override for the Overlay chat (Roadmap 5, interim). null clears it.

@@ -1872,6 +1872,22 @@ button.active {
   color: var(--c-text-2);
 }
 
+.emmy2-abo-note {
+  display: inline-block;
+  font-size: var(--fs-xs);
+  padding: var(--space-0) var(--space-2);
+  border-radius: 999px;
+  background: var(--c-bg);
+  border: 1px solid var(--c-border);
+  color: var(--c-text-3);
+  margin-bottom: var(--space-2);
+}
+
+.emmy2-bubble-abo {
+  margin-left: var(--space-2);
+  color: var(--c-text-3);
+}
+
 .emmy2-clarify-badge {
   display: inline-block;
   font-size: var(--fs-xs);
@@ -3199,6 +3215,18 @@ button.active {
 
 .emmy2-model-toggle-opt[aria-checked="true"] {
   color: var(--c-on-solid);
+}
+
+/* Zeile unter dem Schalter: welches Abo wirklich zuletzt geantwortet hat
+   und welches bis wann am Limit ist (der Schalter selbst zeigt nur, welches
+   zuerst drankommt). */
+.emmy2-model-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-2);
+  margin-top: var(--space-1);
+  font-size: var(--fs-xs);
+  color: var(--c-text-3);
 }
 
 .emmy2-model-toggle-opt:disabled {

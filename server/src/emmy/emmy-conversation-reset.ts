@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { forgetAboSeen } from "./abo-state.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import {
@@ -210,6 +211,8 @@ export async function resetGeneralChat(): Promise<ResetResult> {
   // digest is already saved, so a gateway hiccup here just means the next /new
   // catches up.
   await resetGatewaySession(sessionKeyFor(GENERAL_CHAT_ID), "Overlay-Chat");
+  // Both Abos start from an empty session now — nothing to hand over.
+  await forgetAboSeen(GENERAL_CHAT_ID);
 
   const seedText =
     `Die vorherige Unterhaltung (${span}, ${content.length} Nachrichten) ist ` +

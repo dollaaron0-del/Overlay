@@ -1820,6 +1820,7 @@ function MessageBubble({
   void onOpenTopicWindow;
   return (
     <div className={`emmy2-bubble emmy2-bubble-${message.role}`}>
+      {message.role === "emmy" && message.aboNote && <span className="emmy2-abo-note">↪ {message.aboNote}</span>}
       {needsClarification && <span className="emmy2-clarify-badge">Rückfrage vor der Recherche</span>}
       {message.text &&
         (message.role === "emmy" ? (
@@ -1843,9 +1844,21 @@ function MessageBubble({
       })}
       <div className="emmy2-bubble-footer">
         <span className="emmy2-bubble-time">{formatTimestamp(message.at)}</span>
+        {message.role === "emmy" && aboLabel(message.model) && (
+          <span className="emmy2-bubble-abo">· {aboLabel(message.model)}</span>
+        )}
       </div>
     </div>
   );
+}
+
+/** "Abo 1"/"Abo 2" for replies from one of the two Claude subscriptions, else null. */
+function aboLabel(model: string | undefined): string | null {
+  if (!model) return null;
+  const provider = model.split("/")[0];
+  if (provider === "claude-cli2") return "Abo 2";
+  if (provider === "anthropic" || provider === "claude-cli") return "Abo 1";
+  return null;
 }
 
 /** Derives a short window title from a message: first markdown heading, else

@@ -34,11 +34,7 @@ import {
 } from "./emmy-categorize.js";
 import type { EmmyCategory, EmmyChat, EmmyMessage, EmmyResearchPhase } from "@overlay/shared";
 import { sendEmmyHookTurnWithFallback } from "../openclaw/openclaw-webhook.js";
-import {
-  sendEmmyChatCompletionsTurn,
-  isGatewayConnectionLoss,
-  waitForGatewayHealthy,
-} from "../openclaw/openclaw-chat-completions.js";
+import { runGeneralChatTurn, BothAbosLimitedError, bothLimitedNote } from "./general-chat-turn.js";
 import { saveEmmyAttachments, attachmentsDir } from "./emmy-attachments.js";
 import { resolveSafePath, UnsafePathError } from "../files/safe-path.js";
 import { indexMessageForMemory, retrieveMemory, purgeMessagesFromMemory } from "./emmy-memory.js";
@@ -612,6 +608,22 @@ emmySendRouter.post("/:id/messages", async (req, res) => {
     return;
   }
 
+  // General chat waiting on a Claude limit (both Abos were at their limit on
+  // an earlier message). Still limited → just keep the message, the resume
+  // tick sends everything pending together. Limit already over → send the
+  // earlier pending messages along with this one right now.
+  const isGeneralCompletionsChat = config.OPENCLAW_CHAT_COMPLETIONS_ENABLED && chat.kind !== "task";
+  let pendingEarlier: EmmyMessage[] = [];
+  if (isGeneralCompletionsChat && chat.claudeLimitPausedAt) {
+    if ((await getClaudeLimit()).limited) {
+      res.status(201).json(message);
+      return;
+    }
+    const pendingFrom = chat.claudeLimitPendingFrom;
+    pendingEarlier = pendingFrom ? priorMessages.filter((m) => m.role === "me" && m.at >= pendingFrom) : [];
+    await updateChat(chat.id, { claudeLimitPausedAt: null, claudeLimitPendingFrom: null });
+  }
+
   // Deterministic model routing for general + "instant" turns; research and
   // recurring keep their dedicated EMMY_RESEARCH_* / EMMY_RECURRING_* models.
   // A manual pick in the "Modelle" widget still wins outright (below). See
@@ -622,7 +634,10 @@ emmySendRouter.post("/:id/messages", async (req, res) => {
     try {
       chatRouting = await resolveChatRouting(
         { text, isFirstMessage, hasAttachments: attachmentPaths.length > 0 },
-        { claudeLimited: (await getClaudeLimit()).limited },
+        // General chat never degrades to Gemini/plan-only (Aaron, 19.09.:
+        // "Gemini sollte nicht für den Chat benutzt werden") — with both Abos
+        // at their limit it pauses and resends instead (general-chat-turn.ts).
+        { claudeLimited: isGeneralCompletionsChat ? false : (await getClaudeLimit()).limited },
       );
     } catch {
       chatRouting = null;
@@ -721,53 +736,43 @@ emmySendRouter.post("/:id/messages", async (req, res) => {
     await noteTurnDispatched(chat.id, routedModel);
     if (useChatCompletionsPath) {
       try {
-        const ccMessage = buildEmmyChatCompletionsMessage(text, memoryHits, {
+        // Messages still pending from a Claude-limit pause go out together
+        // with this one, oldest first.
+        const turnText =
+          pendingEarlier.length > 0
+            ? `[Diese Nachrichten kamen, während beide Claude-Abos am Limit waren:]\n\n${[...pendingEarlier.map((m) => m.text), text].join("\n\n")}`
+            : text;
+        const ccMessage = buildEmmyChatCompletionsMessage(turnText, memoryHits, {
           isFirstMessage: effectiveIsFirstMessage,
           attachmentPaths,
         });
-        let result;
-        try {
-          result = await sendEmmyChatCompletionsTurn(sessionKeyFor(chat.id), ccMessage, routedModel);
-        } catch (err) {
-          // Gateway restarted under this turn (or was mid-restart when it went
-          // out): wait for it and resend once instead of surfacing "fetch
-          // failed". The note tells the agent the previous attempt may have
-          // done part of the work already, so it checks before repeating it.
-          if (!isGatewayConnectionLoss(err)) throw err;
-          console.error(
-            `[emmy] gateway connection lost during turn for ${chat.id} (${(err as Error).message}); waiting for restart`,
-          );
-          if (!(await waitForGatewayHealthy())) throw err;
-          markWorking(chat.id, "Gateway wurde neu gestartet — ich schicke deine Nachricht nochmal…", undefined, category);
-          result = await sendEmmyChatCompletionsTurn(
-            sessionKeyFor(chat.id),
-            `[Overlay-Hinweis: Das Gateway wurde während des vorigen Versuchs zu dieser Nachricht neu gestartet, der Turn ist abgebrochen. Prüfe kurz, was davon schon erledigt ist, bevor du etwas doppelt machst.]\n\n${ccMessage}`,
-            routedModel,
-          );
-        }
-        // The hooks path stays silent when the agent's own turn resolves to
-        // nothing worth showing (logged Gateway-side as "hook agent run
-        // completed without announcement") — no callback fires, so no
-        // message ever appears. /v1/chat/completions can't do that: it's a
-        // synchronous HTTP response, so the Gateway substitutes this exact
-        // literal ("No response from OpenClaw.", see resolveAgentResponseText
-        // in its openai-http dist bundle) instead of an empty body. Without
-        // this check that placeholder was surfacing as a visible, confusing
-        // reply on 2026-09-19 right after go-live. Match the hooks path's
-        // silence instead of showing it.
-        if (result.text.trim() !== "No response from OpenClaw.") {
-          const reply = await appendMessage(chat.id, "emmy", result.text, undefined, false, false, result.model);
-          publishEmmyMessage(reply);
-          void indexMessageForMemory(reply, chat.title).catch(() => {});
-        }
-        // Unconditional: result.model is undefined whenever the Gateway only
-        // echoed the agent target (the normal case on this path). Calling it
-        // anyway clears this chat's pending asked-model marker at the right
-        // moment; with undefined it makes no limit inference.
+        const pendingIds = new Set(pendingEarlier.map((m) => m.id));
+        const result = await runGeneralChatTurn({
+          chatId: chat.id,
+          chatTitle: chat.title,
+          sessionKey: sessionKeyFor(chat.id),
+          message: ccMessage,
+          history: priorMessages.filter((m) => !pendingIds.has(m.id)),
+          onGatewayRestart: () =>
+            markWorking(chat.id, "Gateway wurde neu gestartet — ich schicke deine Nachricht nochmal…", undefined, category),
+        });
         await noteAnsweredModel(chat.id, result.model, undefined);
         markIdle(chat.id);
         return;
       } catch (err) {
+        if (err instanceof BothAbosLimitedError) {
+          // Not an error for Aaron: park the message(s) and let the resume
+          // tick send them once an Abo is back.
+          await updateChat(chat.id, {
+            claudeLimitPausedAt: new Date().toISOString(),
+            claudeLimitPendingFrom: pendingEarlier[0]?.at ?? message.at,
+          });
+          const note = await appendMessage(chat.id, "emmy", bothLimitedNote(err));
+          publishEmmyMessage(note);
+          markIdle(chat.id);
+          await broadcastChats();
+          return;
+        }
         // Fall through to the hooks path below — same reasoning as PLAN.md
         // phase 3's "Fallback bei Streamabbruch": a broken completions call
         // must not just fail the message outright while the proven path

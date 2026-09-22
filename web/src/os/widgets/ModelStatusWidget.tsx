@@ -24,6 +24,16 @@ interface ModelStatus {
   /** Manueller Modell-Override für den normalen Chat (Roadmap 5). null = automatisch. */
   override: string | null;
   pickable: string[];
+  /** General-chat Abo view (server: general-chat-turn.ts / abo-state.ts). */
+  abos?: {
+    preferred: 1 | 2;
+    lastAnswered: { abo: 1 | 2; at: string } | null;
+    limitedUntil: { 1: string | null; 2: string | null };
+  };
+}
+
+function clock(iso: string): string {
+  return new Date(iso).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
 }
 
 /** Die beiden Claude-Abos, zwischen denen der Switch umschaltet. */
@@ -32,9 +42,12 @@ const ABO_2 = "claude-cli2/claude-sonnet-5";
 
 /**
  * Sidebar-"Modelle"-Widget: ein einziger, immer sichtbarer Zwei-Positionen-
- * Schalter zwischen den beiden Claude-Abos. Kein Auf-/Zuklappen, kein
- * "Automatisch"-Modus mehr in der UI — Aaron wollte nur den direkten
- * Hin-und-her-Wechsel, ohne Menü-Interaktion davor.
+ * Schalter zwischen den beiden Claude-Abos. Kein Auf-/Zuklappen — Aaron
+ * wollte nur den direkten Hin-und-her-Wechsel, ohne Menü-Interaktion davor.
+ * Seit 2026-09-22 wählt der Schalter nur, welches Abo ZUERST drankommt; das
+ * andere springt bei einem Limit immer ein (vorher schaltete ein Klick das
+ * Ausweichen ganz ab). Die Zeile darunter zeigt, welches Abo wirklich
+ * zuletzt geantwortet hat und welches bis wann am Limit ist.
  * Datenquelle: GET /api/system/models (server/src/system-models.ts).
  */
 export function ModelStatusWidget() {
@@ -46,7 +59,7 @@ export function ModelStatusWidget() {
 
   useEffect(() => {
     fetchStatus();
-    const interval = setInterval(fetchStatus, 60_000);
+    const interval = setInterval(fetchStatus, 30_000);
     return () => clearInterval(interval);
   }, []);
 
@@ -62,8 +75,13 @@ export function ModelStatusWidget() {
     }
   };
 
-  const activeModel = status?.override ?? status?.lastAnswered?.model ?? ABO_1;
-  const isAbo2 = activeModel === ABO_2;
+  const preferred = status?.abos?.preferred ?? (status?.override === ABO_2 ? 2 : 1);
+  const isAbo2 = preferred === 2;
+  const answered = status?.abos?.lastAnswered?.abo ?? null;
+  const limits = status?.abos?.limitedUntil;
+  const limitedParts = ([1, 2] as const)
+    .filter((abo) => limits?.[abo])
+    .map((abo) => `Abo ${abo} am Limit bis ${clock(limits![abo]!)}`);
 
   return (
     <div className="os-widget emmy2-model-widget">
@@ -78,7 +96,12 @@ export function ModelStatusWidget() {
           />
         ) : null}
       </div>
-      <div className="emmy2-model-toggle" role="radiogroup" aria-label="Claude-Abo wählen">
+      <div
+        className="emmy2-model-toggle"
+        role="radiogroup"
+        aria-label="Welches Claude-Abo zuerst drankommt"
+        title="Dieses Abo kommt zuerst dran — ist es am Limit, springt das andere automatisch ein."
+      >
         <span className={`emmy2-model-toggle-thumb${isAbo2 ? " right" : ""}`} />
         <button
           type="button"
@@ -101,6 +124,16 @@ export function ModelStatusWidget() {
           2
         </button>
       </div>
+      {(answered || limitedParts.length > 0) && (
+        <div className="emmy2-model-status">
+          {answered ? <span>Antwortet: Abo {answered}</span> : null}
+          {limitedParts.map((part) => (
+            <span key={part} className="emmy2-model-limit">
+              {part}
+            </span>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

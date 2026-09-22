@@ -68,6 +68,13 @@ export interface EmmyMessage {
    * "which AI answered last" line (see system-models.ts).
    */
   model?: string;
+  /**
+   * General chat only: short visible note that a different Claude subscription
+   * answered this reply than the one before it (e.g. "Abo 2 hat übernommen —
+   * Abo 1 am Limit, wieder ab 13:00"). Set by general-chat-turn.ts; purely a
+   * display hint, never fed back to the model.
+   */
+  aboNote?: string;
 }
 
 export interface EmmyChat {
@@ -117,6 +124,13 @@ export interface EmmyChat {
    * limit clears and the task is redispatched. Absent = not paused.
    */
   claudeLimitPausedAt?: string;
+  /**
+   * General chat only: ISO timestamp of the first of Aaron's messages that is
+   * still waiting because both Claude subscriptions were rate-limited. Every
+   * "me" message from this point on is resent together once one frees up
+   * (emmy-scheduler.ts runClaudeLimitResumeTick). Absent = nothing waiting.
+   */
+  claudeLimitPendingFrom?: string;
   /**
    * Set on the chat Aaron is actually typing in when a message classifies as
    * research: the goal + time-budget question is asked right here, and no task

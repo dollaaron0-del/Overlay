@@ -51,7 +51,26 @@ function isAgentTarget(id: string): boolean {
   return id === "openclaw" || id.startsWith("openclaw/") || id.startsWith("openclaw:") || id.startsWith("agent:");
 }
 
-export class ChatCompletionsError extends Error {}
+export class ChatCompletionsError extends Error {
+  /**
+   * OpenAI-style error type the Gateway put in an SSE `error` frame, e.g.
+   * "rate_limit_error" when the requested subscription is at its limit
+   * (openclaw dist: openai-compat-errors ERROR_TYPE_BY_REASON). Undefined for
+   * transport/HTTP-level failures.
+   */
+  constructor(
+    message: string,
+    readonly type?: string,
+  ) {
+    super(message);
+  }
+}
+
+/** True for the Gateway's "this subscription is at its limit" answer. */
+export function isRateLimitError(err: unknown): boolean {
+  if (err instanceof ChatCompletionsError && err.type === "rate_limit_error") return true;
+  return /session limit|usage limit|rate.?limit|hit your limit/i.test((err as Error | undefined)?.message ?? "");
+}
 
 interface ChatCompletionsResult {
   /** Full assistant reply, concatenated from streamed deltas. */
@@ -121,7 +140,18 @@ export async function sendEmmyChatCompletionsTurn(
       } catch {
         continue;
       }
-      const chunkObj = parsed as { model?: string; choices?: { delta?: { content?: string } }[] };
+      const chunkObj = parsed as {
+        model?: string;
+        choices?: { delta?: { content?: string } }[];
+        error?: { message?: string; type?: string };
+      };
+      // Model/limit failures arrive as an SSE `error` frame, not as an HTTP
+      // status (the stream has already started). Ignoring it used to turn a
+      // plain "Abo am Limit" into "stream endete ohne Text" and a silent,
+      // doomed hooks retry (2026-09-22 12:11).
+      if (chunkObj.error) {
+        throw new ChatCompletionsError(chunkObj.error.message || "Gateway meldete einen Fehler", chunkObj.error.type);
+      }
       if (chunkObj.model && !isAgentTarget(chunkObj.model)) servedModel = chunkObj.model;
       const delta = chunkObj.choices?.[0]?.delta?.content;
       if (typeof delta === "string") text += delta;
@@ -130,6 +160,12 @@ export async function sendEmmyChatCompletionsTurn(
 
   if (!text) {
     throw new ChatCompletionsError("Gateway chat/completions stream endete ohne Text");
+  }
+  // The Gateway's catch-all for a failure it can't map to an OpenAI error
+  // type (openai-http: writeAssistantContentChunk "Error: internal error") —
+  // a failed turn, not a reply to show.
+  if (text.trim() === "Error: internal error") {
+    throw new ChatCompletionsError("Gateway: internal error");
   }
   return { text, model: servedModel };
 }
@@ -167,4 +203,32 @@ export async function waitForGatewayHealthy(timeoutMs = 120_000, intervalMs = 2_
     await new Promise((resolve) => setTimeout(resolve, intervalMs));
   }
   return false;
+}
+
+/**
+ * Which backend model the Gateway session last ran on, e.g.
+ * "claude-cli2/claude-sonnet-5". /v1/chat/completions never reports it (see
+ * isAgentTarget), so this asks the session_status tool over /tools/invoke and
+ * reads its "Model:" line. Undefined when the Gateway can't be asked — callers
+ * then fall back to the model they requested.
+ */
+export async function fetchSessionModel(sessionKey: string): Promise<string | undefined> {
+  if (!config.OPENCLAW_GATEWAY_TOKEN) return undefined;
+  try {
+    const res = await request(new URL("/tools/invoke", config.OPENCLAW_CHAT_COMPLETIONS_URL).toString(), {
+      method: "POST",
+      headersTimeout: 10_000,
+      bodyTimeout: 10_000,
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${config.OPENCLAW_GATEWAY_TOKEN}`,
+      },
+      body: JSON.stringify({ tool: "session_status", args: { sessionKey }, sessionKey }),
+    });
+    const body = (await res.body.json().catch(() => null)) as { details?: { statusText?: string } } | null;
+    const statusText = body?.details?.statusText ?? "";
+    return statusText.match(/Model:\s*(\S+)/)?.[1];
+  } catch {
+    return undefined;
+  }
 }

@@ -196,6 +196,8 @@ export async function updateChat(
     researchStallNudgedAt?: string;
     /** Set to pause a task on a Claude-limit, `null` to clear it on resume (see emmy-scheduler.ts runClaudeLimitResumeTick). */
     claudeLimitPausedAt?: string | null;
+    /** General chat: first still-unsent message while both Claude subscriptions are limited, `null` once resent. */
+    claudeLimitPendingFrom?: string | null;
     /** Set when the goal/time-budget question is asked in place, `null` once it is answered or dropped. */
     pendingResearch?: EmmyPendingResearch | null;
   } & EmmyCategoryPatch,
@@ -278,6 +280,7 @@ export async function appendMessage(
   isFinalDocument?: boolean,
   needsClarification?: boolean,
   model?: string,
+  aboNote?: string,
 ): Promise<EmmyMessage> {
   const message: EmmyMessage = {
     id: crypto.randomUUID(),
@@ -289,6 +292,7 @@ export async function appendMessage(
     ...(isFinalDocument ? { isFinalDocument: true } : {}),
     ...(needsClarification ? { needsClarification: true } : {}),
     ...(model ? { model } : {}),
+    ...(aboNote ? { aboNote } : {}),
   };
   return mutateStore((store) => {
     const chats = store.chats.map((c) => (c.id === chatId ? { ...c, updatedAt: message.at } : c));
