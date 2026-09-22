@@ -35,6 +35,17 @@ const FAILURE_COOLDOWN_MS = 60_000;
 const lastFailureAt = new Map<string, number>();
 const lastKnownStatus = new Map<string, SystemdUserStatus>();
 
+// Even when it succeeds, every check is a sudo spawn that writes three
+// journal lines (command + session open/close) — at 3s per connected client
+// that was ~60 lines a minute, all day, for a status that changes a few times
+// a week. One shared answer per unit for SUCCESS_TTL_MS, and concurrent polls
+// from several clients wait on the same spawn instead of starting their own.
+// Actions (systemdUserAction) drop the cached answer so the UI still sees a
+// start/stop on the next tick.
+const SUCCESS_TTL_MS = 15_000;
+const lastSuccessAt = new Map<string, number>();
+const inFlight = new Map<string, Promise<SystemdUserStatus>>();
+
 export async function systemdUserStatus(unit: string): Promise<SystemdUserStatus> {
   assertValidUnit(unit);
 
@@ -42,7 +53,19 @@ export async function systemdUserStatus(unit: string): Promise<SystemdUserStatus
   if (failedAt !== undefined && Date.now() - failedAt < FAILURE_COOLDOWN_MS) {
     return lastKnownStatus.get(unit) ?? "unknown";
   }
+  const okAt = lastSuccessAt.get(unit);
+  if (okAt !== undefined && Date.now() - okAt < SUCCESS_TTL_MS) {
+    return lastKnownStatus.get(unit) ?? "unknown";
+  }
 
+  const pending = inFlight.get(unit);
+  if (pending) return pending;
+  const check = checkStatus(unit).finally(() => inFlight.delete(unit));
+  inFlight.set(unit, check);
+  return check;
+}
+
+async function checkStatus(unit: string): Promise<SystemdUserStatus> {
   const result = await runCommand("sudo", ["-H", "-u", SYSTEMD_USER, CTL_SCRIPT, "status", unit], {
     timeoutMs: STATUS_TIMEOUT_MS,
   }).catch(() => null);
@@ -56,6 +79,7 @@ export async function systemdUserStatus(unit: string): Promise<SystemdUserStatus
 
   const status = mapState(result.stdout.trim());
   lastKnownStatus.set(unit, status);
+  lastSuccessAt.set(unit, Date.now());
   return status;
 }
 
@@ -80,6 +104,7 @@ export async function systemdUserAction(unit: string, action: "start" | "stop" |
     timeoutMs: ACTION_TIMEOUT_MS,
   });
   lastFailureAt.delete(unit);
+  lastSuccessAt.delete(unit);
   if (result.exitCode !== 0) {
     throw new Error(
       `sudo -u ${SYSTEMD_USER} ctl.sh ${action} ${unit} fehlgeschlagen (exit ${result.exitCode}): ${result.stderr.slice(0, 500) || "siehe docs/DEPLOYMENT.md, Abschnitt \"systemd --user-Dienste unter fremdem User\" (sudoers-Einrichtung)"}`,
