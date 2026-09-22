@@ -34,7 +34,11 @@ import {
 } from "./emmy-categorize.js";
 import type { EmmyCategory, EmmyChat, EmmyMessage, EmmyResearchPhase } from "@overlay/shared";
 import { sendEmmyHookTurnWithFallback } from "../openclaw/openclaw-webhook.js";
-import { sendEmmyChatCompletionsTurn } from "../openclaw/openclaw-chat-completions.js";
+import {
+  sendEmmyChatCompletionsTurn,
+  isGatewayConnectionLoss,
+  waitForGatewayHealthy,
+} from "../openclaw/openclaw-chat-completions.js";
 import { saveEmmyAttachments, attachmentsDir } from "./emmy-attachments.js";
 import { resolveSafePath, UnsafePathError } from "../files/safe-path.js";
 import { indexMessageForMemory, retrieveMemory, purgeMessagesFromMemory } from "./emmy-memory.js";
@@ -721,7 +725,26 @@ emmySendRouter.post("/:id/messages", async (req, res) => {
           isFirstMessage: effectiveIsFirstMessage,
           attachmentPaths,
         });
-        const result = await sendEmmyChatCompletionsTurn(sessionKeyFor(chat.id), ccMessage, routedModel);
+        let result;
+        try {
+          result = await sendEmmyChatCompletionsTurn(sessionKeyFor(chat.id), ccMessage, routedModel);
+        } catch (err) {
+          // Gateway restarted under this turn (or was mid-restart when it went
+          // out): wait for it and resend once instead of surfacing "fetch
+          // failed". The note tells the agent the previous attempt may have
+          // done part of the work already, so it checks before repeating it.
+          if (!isGatewayConnectionLoss(err)) throw err;
+          console.error(
+            `[emmy] gateway connection lost during turn for ${chat.id} (${(err as Error).message}); waiting for restart`,
+          );
+          if (!(await waitForGatewayHealthy())) throw err;
+          markWorking(chat.id, "Gateway wurde neu gestartet — ich schicke deine Nachricht nochmal…", undefined, category);
+          result = await sendEmmyChatCompletionsTurn(
+            sessionKeyFor(chat.id),
+            `[Overlay-Hinweis: Das Gateway wurde während des vorigen Versuchs zu dieser Nachricht neu gestartet, der Turn ist abgebrochen. Prüfe kurz, was davon schon erledigt ist, bevor du etwas doppelt machst.]\n\n${ccMessage}`,
+            routedModel,
+          );
+        }
         // The hooks path stays silent when the agent's own turn resolves to
         // nothing worth showing (logged Gateway-side as "hook agent run
         // completed without announcement") — no callback fires, so no

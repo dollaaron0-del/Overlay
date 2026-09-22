@@ -133,3 +133,38 @@ export async function sendEmmyChatCompletionsTurn(
   }
   return { text, model: servedModel };
 }
+
+/**
+ * True when `err` means the Gateway process itself went away mid-turn or
+ * wasn't listening yet — the signature of a Gateway restart, not of a model
+ * or limit problem. Seen on 2026-09-20 and 2026-09-22: a restart triggered
+ * from another session cut the running stream ("other side closed"), and the
+ * immediate hooks fallback then hit the still-down Gateway ("fetch failed"),
+ * so Aaron got an error for a message that only needed ~10s of patience.
+ */
+export function isGatewayConnectionLoss(err: unknown): boolean {
+  const e = err as { message?: string; code?: string; cause?: { code?: string; message?: string } } | undefined;
+  const text = `${e?.message ?? ""} ${e?.code ?? ""} ${e?.cause?.code ?? ""} ${e?.cause?.message ?? ""}`;
+  return /other side closed|fetch failed|ECONNREFUSED|ECONNRESET|socket hang up|UND_ERR_SOCKET/i.test(text);
+}
+
+/**
+ * Polls the Gateway's /health until it answers ok or `timeoutMs` runs out.
+ * A normal restart is back within ~10s; the default leaves room for a slow
+ * one (20.09.: SIGTERM took 30s before systemd killed the old process).
+ */
+export async function waitForGatewayHealthy(timeoutMs = 120_000, intervalMs = 2_000): Promise<boolean> {
+  const healthUrl = new URL("/health", config.OPENCLAW_CHAT_COMPLETIONS_URL).toString();
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const res = await request(healthUrl, { method: "GET", headersTimeout: 3_000, bodyTimeout: 3_000 });
+      const body = (await res.body.json().catch(() => null)) as { ok?: boolean } | null;
+      if (res.statusCode === 200 && body?.ok) return true;
+    } catch {
+      // still down — keep polling
+    }
+    await new Promise((resolve) => setTimeout(resolve, intervalMs));
+  }
+  return false;
+}
