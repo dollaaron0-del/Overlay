@@ -101,13 +101,13 @@ export function resolveProjectDir(project: Pick<Project, "dirName">): string {
 // the user can flip either way via PATCH /:id.
 //
 // A Dashboard tile always links straight to a project's externalUrl (see
-// HomeScreen.tsx), and only kind "systemd"/"pm2-root" projects have one.
-// PATCH /:id already refuses to set "dashboard" on any other kind (see
-// projects.routes.ts), but this also guards a stale/hand-edited
+// HomeScreen.tsx), and only kind "systemd"/"systemd-user"/"pm2-root" projects
+// have one. PATCH /:id already refuses to set "dashboard" on any other kind
+// (see projects.routes.ts), but this also guards a stale/hand-edited
 // projects.json with an override predating that check — otherwise it'd
 // resurface as an unreachable Dashboard tile with nowhere to link.
 export function resolveHomeSection(project: Pick<Project, "kind" | "homeSection">): "dashboard" | "terminal" {
-  const isExternal = project.kind === "systemd" || project.kind === "pm2-root";
+  const isExternal = project.kind === "systemd" || project.kind === "systemd-user" || project.kind === "pm2-root";
   if (project.homeSection === "dashboard") return isExternal ? "dashboard" : "terminal";
   if (project.homeSection) return project.homeSection;
   return isExternal ? "dashboard" : "terminal";
@@ -124,6 +124,7 @@ export async function getProject(id: string): Promise<Project | undefined> {
 
 export class InvalidDirNameError extends Error {}
 export class InvalidSystemdUnitError extends Error {}
+export class InvalidSystemdUserUnitError extends Error {}
 export class InvalidPm2RootNameError extends Error {}
 export class InvalidExternalUrlError extends Error {}
 export class InvalidCodeDirError extends Error {}
@@ -149,6 +150,13 @@ const SYSTEMD_UNIT_PATTERN = /^[a-zA-Z0-9_.-]+\.service$/;
 function assertValidSystemdUnit(unit: string): void {
   if (!SYSTEMD_UNIT_PATTERN.test(unit)) {
     throw new InvalidSystemdUnitError(`Invalid systemd unit name: ${unit}`);
+  }
+}
+
+// Mirrors the unit-name allowlist in server/src/systemduser/systemduser.service.ts.
+function assertValidSystemdUserUnit(unit: string): void {
+  if (!SYSTEMD_UNIT_PATTERN.test(unit)) {
+    throw new InvalidSystemdUserUnitError(`Invalid systemd --user unit name: ${unit}`);
   }
 }
 
@@ -237,6 +245,13 @@ type AddProjectInput =
       externalUrl: string;
     }
   | {
+      kind: "systemd-user";
+      id: string;
+      dirName: string;
+      systemdUserUnit: string;
+      externalUrl: string;
+    }
+  | {
       kind: "pm2-root";
       id: string;
       dirName: string;
@@ -249,6 +264,10 @@ export async function addProject(input: AddProjectInput): Promise<Project> {
 
   if (input.kind === "systemd") {
     assertValidSystemdUnit(input.systemdUnit);
+    assertValidExternalUrl(input.externalUrl);
+    await ensureStubDir(input.dirName);
+  } else if (input.kind === "systemd-user") {
+    assertValidSystemdUserUnit(input.systemdUserUnit);
     assertValidExternalUrl(input.externalUrl);
     await ensureStubDir(input.dirName);
   } else if (input.kind === "pm2-root") {
@@ -285,8 +304,9 @@ export async function updateProjectIcon(id: string, icon: string | null): Promis
 }
 
 /**
- * Sets (or clears, with null) a project's dashboard link. For a "systemd"/
- * "pm2-root" project this is its only UI, already required at creation. For
+ * Sets (or clears, with null) a project's dashboard link. For a
+ * "systemd"/"systemd-user"/"pm2-root" project this is its only UI, already
+ * required at creation. For
  * a normal PM2 project it's optional and additive — set it to grow a second
  * home-screen Dashboard-section tile alongside the existing Terminal one
  * (see HomeScreen.tsx's dashboardLinkItems), without turning the project

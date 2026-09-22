@@ -7,18 +7,20 @@ export interface Project {
   // unchanged instead of needing a kind-check at each of their call
   // sites — they just see an empty directory for a systemd project.
   dirName: string;
-  /** "systemd" = controlled via a pre-existing systemd unit (see server/src/systemd/) instead of PM2. "pm2-root" = controlled via a PM2 process that lives in a *different* Linux user's PM2 daemon (see server/src/pm2root/), reached through sudo instead of Overlay's own local PM2 connection. Undefined = "pm2", today's behavior. */
-  kind?: "pm2" | "systemd" | "pm2-root";
+  /** "systemd" = controlled via a pre-existing *system-wide* systemd unit (see server/src/systemd/) instead of PM2. "systemd-user" = same idea but a `systemctl --user` unit owned by a different Linux user (see server/src/systemduser/) — unlike the system-wide kind, even reading its status needs sudo to reach that user's session. "pm2-root" = controlled via a PM2 process that lives in a *different* Linux user's PM2 daemon (see server/src/pm2root/), reached through sudo instead of Overlay's own local PM2 connection. Undefined = "pm2", today's behavior. */
+  kind?: "pm2" | "systemd" | "systemd-user" | "pm2-root";
   /** Required when kind is "pm2"/undefined. */
   pm2Name?: string;
   /** Required when kind is "pm2"/undefined. */
   startScript?: string;
   /** Required when kind is "systemd": the exact unit name Overlay controls. Must have a matching sudoers rule on the real server, see docs/DEPLOYMENT.md. */
   systemdUnit?: string;
+  /** Required when kind is "systemd-user": the exact `systemctl --user` unit name, owned by the Linux user hardcoded in server/src/systemduser/systemduser.service.ts (today: aaron). Must have a matching sudoers rule on the real server, see docs/DEPLOYMENT.md. */
+  systemdUserUnit?: string;
   /** Required when kind is "pm2-root": the exact process name in root's own PM2 daemon (e.g. `pm2 list` shows it under `user: root`). Must have a matching sudoers rule on the real server, see docs/DEPLOYMENT.md. */
   pm2RootName?: string;
   /**
-   * Required when kind is "systemd" or "pm2-root": the app isn't served
+   * Required when kind is "systemd", "systemd-user", or "pm2-root": the app isn't served
    * through Overlay, so its (only) tile links out to this URL instead (e.g.
    * behind the same Tailscale+Authelia Caddy layer as Overlay itself).
    *
@@ -45,7 +47,7 @@ export interface Project {
   /** Optional custom display name, set via PATCH /:id. Falls back to dirName. */
   name?: string;
   /**
-   * Absolute host path to this project's real code, for a "systemd"/"pm2-root"
+   * Absolute host path to this project's real code, for a "systemd"/"systemd-user"/"pm2-root"
    * project whose dirName under APPS_ROOT is only an empty placeholder. When
    * set, the project's sandboxed terminal *runs in* this directory instead of
    * the placeholder: it is bound in read-write, the shell starts there, and
@@ -54,13 +56,13 @@ export interface Project {
    * via PATCH /:id. Undefined = the terminal runs in the APPS_ROOT dir as
    * before. Allowed for any kind: it's an explicit opt-in override, and a
    * placeholder-style project (empty APPS_ROOT dir, real app elsewhere) may be
-   * registered as plain "pm2" too, not only "systemd"/"pm2-root".
+   * registered as plain "pm2" too, not only "systemd"/"systemd-user"/"pm2-root".
    */
   codeDir?: string;
   /**
    * Manual override for which home-screen section this project's tile
    * appears in, set via PATCH /:id. Undefined = automatic: "dashboard" for
-   * kind "systemd"/"pm2-root" (both link out to an externalUrl instead of
+   * kind "systemd"/"systemd-user"/"pm2-root" (both link out to an externalUrl instead of
    * offering a terminal), "terminal" otherwise.
    */
   homeSection?: "dashboard" | "terminal";

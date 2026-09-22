@@ -3,6 +3,7 @@ import type { ProjectSummary, StatusServerMessage } from "@overlay/shared";
 import { listProjects, resolveHomeSection, resolveProjectDir } from "../projects/projects.registry.js";
 import { describeProcess, statusOf } from "../pm2/pm2.service.js";
 import { systemdStatus } from "../systemd/systemd.service.js";
+import { systemdUserStatus } from "../systemduser/systemduser.service.js";
 import { pm2RootStatus } from "../pm2root/pm2root.service.js";
 import { getGitVersion } from "../projects/git-version.js";
 
@@ -30,6 +31,26 @@ async function buildSummary(p: Awaited<ReturnType<typeof listProjects>>[number])
       kind: "systemd",
       externalUrl: p.externalUrl,
       status: await systemdStatus(p.systemdUnit!),
+      uptimeMs: null,
+      restarts: null,
+      memoryBytes: null,
+      cpuPercent: null,
+      hasDeployScript: false,
+      autoDeployOnCommit: false,
+      icon: p.icon,
+      name: p.name,
+      version,
+      homeSection,
+    } satisfies ProjectSummary;
+  }
+
+  if (p.kind === "systemd-user") {
+    return {
+      id: p.id,
+      dirName: p.dirName,
+      kind: "systemd-user",
+      externalUrl: p.externalUrl,
+      status: await systemdUserStatus(p.systemdUserUnit!),
       uptimeMs: null,
       restarts: null,
       memoryBytes: null,

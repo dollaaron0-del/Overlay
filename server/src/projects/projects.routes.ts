@@ -8,6 +8,7 @@ import {
   InvalidExternalUrlError,
   InvalidPm2RootNameError,
   InvalidSystemdUnitError,
+  InvalidSystemdUserUnitError,
   listAvailableDirs,
   listProjects,
   removeProject,
@@ -24,6 +25,7 @@ import {
 import { notifyProjectsChanged } from "../ws/status.ws.js";
 import { describeProcess, statusOf } from "../pm2/pm2.service.js";
 import { systemdStatus } from "../systemd/systemd.service.js";
+import { systemdUserStatus } from "../systemduser/systemduser.service.js";
 import { pm2RootStatus } from "../pm2root/pm2root.service.js";
 import { appendAuditEntry } from "../audit/audit-log.js";
 import { isDeployRunning } from "./deploy-log-bus.js";
@@ -51,6 +53,9 @@ projectsRouter.get("/", async (_req, res) => {
       try {
         if (project.kind === "systemd") {
           return { ...project, homeSection, status: await systemdStatus(project.systemdUnit!) };
+        }
+        if (project.kind === "systemd-user") {
+          return { ...project, homeSection, status: await systemdUserStatus(project.systemdUserUnit!) };
         }
         if (project.kind === "pm2-root") {
           return { ...project, homeSection, status: await pm2RootStatus(project.pm2RootName!) };
@@ -92,6 +97,17 @@ const addSystemdProjectSchema = z.object({
   externalUrl: z.string().min(1),
 });
 
+// Same reasoning as addSystemdProjectSchema above — the unit lives in a
+// different Linux user's `systemctl --user` session, reached via sudo, not
+// under APPS_ROOT.
+const addSystemdUserProjectSchema = z.object({
+  kind: z.literal("systemd-user"),
+  id: z.string().min(1),
+  dirName: z.string().min(1),
+  systemdUserUnit: z.string().min(1),
+  externalUrl: z.string().min(1),
+});
+
 // A pm2-root-kind project's dirName is client-supplied here as a suggestion,
 // same reasoning as addSystemdProjectSchema above — the process itself lives
 // in a different Linux user's PM2 daemon, reached via sudo, not under
@@ -104,7 +120,12 @@ const addPm2RootProjectSchema = z.object({
   externalUrl: z.string().min(1),
 });
 
-const addProjectSchema = z.union([addPm2ProjectSchema, addSystemdProjectSchema, addPm2RootProjectSchema]);
+const addProjectSchema = z.union([
+  addPm2ProjectSchema,
+  addSystemdProjectSchema,
+  addSystemdUserProjectSchema,
+  addPm2RootProjectSchema,
+]);
 
 projectsRouter.post("/", async (req, res) => {
   const parsed = addProjectSchema.safeParse(req.body);
@@ -114,7 +135,7 @@ projectsRouter.post("/", async (req, res) => {
   }
   try {
     const project =
-      parsed.data.kind === "systemd" || parsed.data.kind === "pm2-root"
+      parsed.data.kind === "systemd" || parsed.data.kind === "systemd-user" || parsed.data.kind === "pm2-root"
         ? await addProject(parsed.data)
         : await addProject({
             ...parsed.data,
@@ -131,6 +152,10 @@ projectsRouter.post("/", async (req, res) => {
     }
     if (err instanceof InvalidSystemdUnitError) {
       res.status(400).json({ error: "invalid_systemd_unit", message: err.message });
+      return;
+    }
+    if (err instanceof InvalidSystemdUserUnitError) {
+      res.status(400).json({ error: "invalid_systemd_user_unit", message: err.message });
       return;
     }
     if (err instanceof InvalidPm2RootNameError) {
@@ -217,12 +242,14 @@ projectsRouter.patch("/:id", async (req, res) => {
   if (parsed.data.icon !== undefined) updated = await updateProjectIcon(req.params.id, parsed.data.icon);
   if (updated && parsed.data.name !== undefined) updated = await updateProjectName(req.params.id, parsed.data.name);
   if (updated && parsed.data.externalUrl !== undefined) {
-    // For a systemd/pm2-root project this URL is its only tile action —
-    // clearing it would leave that tile with nowhere to link at all.
-    if (parsed.data.externalUrl === null && (updated.kind === "systemd" || updated.kind === "pm2-root")) {
+    // For a systemd/systemd-user/pm2-root project this URL is its only tile
+    // action — clearing it would leave that tile with nowhere to link at all.
+    const isExternalKind =
+      updated.kind === "systemd" || updated.kind === "systemd-user" || updated.kind === "pm2-root";
+    if (parsed.data.externalUrl === null && isExternalKind) {
       res.status(400).json({
         error: "external_url_required",
-        message: "Extern verlinkte Projekte (systemd/pm2-root) benötigen eine Dashboard-URL.",
+        message: "Extern verlinkte Projekte (systemd/systemd-user/pm2-root) benötigen eine Dashboard-URL.",
       });
       return;
     }
@@ -238,13 +265,16 @@ projectsRouter.patch("/:id", async (req, res) => {
   }
   if (updated && parsed.data.homeSection !== undefined) {
     // The Dashboards section always links a tile straight to its
-    // externalUrl — only kind "systemd"/"pm2-root" projects have one, so a
-    // plain pm2 project can't be moved there (it would be an unreachable
-    // dashboard tile with nowhere to link).
-    if (parsed.data.homeSection === "dashboard" && updated.kind !== "systemd" && updated.kind !== "pm2-root") {
+    // externalUrl — only kind "systemd"/"systemd-user"/"pm2-root" projects
+    // have one, so a plain pm2 project can't be moved there (it would be an
+    // unreachable dashboard tile with nowhere to link).
+    const isExternalKind =
+      updated.kind === "systemd" || updated.kind === "systemd-user" || updated.kind === "pm2-root";
+    if (parsed.data.homeSection === "dashboard" && !isExternalKind) {
       res.status(400).json({
         error: "dashboard_requires_external_url",
-        message: "Nur extern verlinkte Projekte (systemd/pm2-root) können ins Dashboard-Segment verschoben werden.",
+        message:
+          "Nur extern verlinkte Projekte (systemd/systemd-user/pm2-root) können ins Dashboard-Segment verschoben werden.",
       });
       return;
     }
@@ -309,11 +339,12 @@ projectsRouter.post("/:id/terminal-input", async (req, res) => {
     res.status(404).json({ error: "not_found" });
     return;
   }
-  // A systemd- or pm2-root-kind project's dirName is an empty Overlay-owned
-  // placeholder, not the app's real code — a terminal there would be
-  // pointless, and the frontend never shows this tab for either kind, so
-  // this guard only ever fires for a stale/hand-crafted request.
-  if (project.kind === "systemd" || project.kind === "pm2-root") {
+  // A systemd-, systemd-user-, or pm2-root-kind project's dirName is an empty
+  // Overlay-owned placeholder, not the app's real code — a terminal there
+  // would be pointless, and the frontend never shows this tab for any of
+  // these kinds, so this guard only ever fires for a stale/hand-crafted
+  // request.
+  if (project.kind === "systemd" || project.kind === "systemd-user" || project.kind === "pm2-root") {
     res.status(400).json({ error: "not_supported_for_kind" });
     return;
   }

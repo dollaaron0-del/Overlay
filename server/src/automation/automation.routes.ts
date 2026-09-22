@@ -3,6 +3,7 @@ import { config } from "../config.js";
 import { getProject, resolveProjectDir } from "../projects/projects.registry.js";
 import { describeProcess, restartProcess, startProcess, statusOf, stopProcess } from "../pm2/pm2.service.js";
 import { systemdAction, systemdStatus } from "../systemd/systemd.service.js";
+import { systemdUserAction, systemdUserStatus } from "../systemduser/systemduser.service.js";
 import { pm2RootAction, pm2RootStatus } from "../pm2root/pm2root.service.js";
 import { isDeployRunning } from "../projects/deploy-log-bus.js";
 import { runProjectDeploy } from "../projects/deploy-service.js";
@@ -30,6 +31,10 @@ automationRouter.get("/projects/:id/status", async (req, res) => {
     res.json({ status: await systemdStatus(project.systemdUnit!) });
     return;
   }
+  if (project.kind === "systemd-user") {
+    res.json({ status: await systemdUserStatus(project.systemdUserUnit!) });
+    return;
+  }
   if (project.kind === "pm2-root") {
     res.json({ status: await pm2RootStatus(project.pm2RootName!) });
     return;
@@ -47,6 +52,8 @@ automationRouter.post("/projects/:id/start", async (req, res) => {
   try {
     if (project.kind === "systemd") {
       await systemdAction(project.systemdUnit!, "start");
+    } else if (project.kind === "systemd-user") {
+      await systemdUserAction(project.systemdUserUnit!, "start");
     } else if (project.kind === "pm2-root") {
       await pm2RootAction(project.pm2RootName!, "start");
     } else {
@@ -69,6 +76,8 @@ automationRouter.post("/projects/:id/stop", async (req, res) => {
   try {
     if (project.kind === "systemd") {
       await systemdAction(project.systemdUnit!, "stop");
+    } else if (project.kind === "systemd-user") {
+      await systemdUserAction(project.systemdUserUnit!, "stop");
     } else if (project.kind === "pm2-root") {
       await pm2RootAction(project.pm2RootName!, "stop");
     } else {
@@ -90,6 +99,8 @@ automationRouter.post("/projects/:id/restart", async (req, res) => {
   try {
     if (project.kind === "systemd") {
       await systemdAction(project.systemdUnit!, "restart");
+    } else if (project.kind === "systemd-user") {
+      await systemdUserAction(project.systemdUserUnit!, "restart");
     } else if (project.kind === "pm2-root") {
       await pm2RootAction(project.pm2RootName!, "restart");
     } else {

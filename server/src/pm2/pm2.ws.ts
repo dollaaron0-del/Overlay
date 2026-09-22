@@ -3,6 +3,10 @@ import type { LogServerMessage } from "@overlay/shared";
 import { getProject } from "../projects/projects.registry.js";
 import { getBacklog, subscribeToLogs } from "./pm2.logbus.js";
 import { getBacklog as getSystemdBacklog, subscribeToLogs as subscribeToSystemdLogs } from "../systemd/systemd.logbus.js";
+import {
+  getBacklog as getSystemdUserBacklog,
+  subscribeToLogs as subscribeToSystemdUserLogs,
+} from "../systemduser/systemduser.logbus.js";
 import { getBacklog as getPm2RootBacklog, subscribeToLogs as subscribeToPm2RootLogs } from "../pm2root/pm2root.logbus.js";
 
 export async function handleLogsConnection(ws: WebSocket, projectId: string): Promise<void> {
@@ -20,6 +24,14 @@ export async function handleLogsConnection(ws: WebSocket, projectId: string): Pr
     const backlog = await getSystemdBacklog(project.systemdUnit!);
     send({ type: "backlog", lines: backlog });
     const unsubscribe = await subscribeToSystemdLogs(project.systemdUnit!, (line) => send({ type: "line", ...line }));
+    ws.on("close", () => unsubscribe());
+    return;
+  }
+
+  if (project.kind === "systemd-user") {
+    const backlog = await getSystemdUserBacklog(project.systemdUserUnit!);
+    send({ type: "backlog", lines: backlog });
+    const unsubscribe = subscribeToSystemdUserLogs(project.systemdUserUnit!, (line) => send({ type: "line", ...line }));
     ws.on("close", () => unsubscribe());
     return;
   }

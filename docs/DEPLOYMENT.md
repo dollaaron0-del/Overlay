@@ -320,6 +320,47 @@ Deploy-Button. Was es stattdessen hat: ein "Dashboard öffnen"-Knopf zur
    ```
    `externalUrl` muss `https://` sein, gleiche Begründung wie in Abschnitt 5.1.
 
+### 5.3 systemd `--user`-Dienste unter fremdem User (systemd-user)
+
+Für den Fall, dass eine App zwar über systemd läuft, aber als **`systemctl
+--user`-Unit** eines bestimmten Linux-Users, nicht system-weit (`systemctl`
+ohne `--user`). Der Unterschied ist wichtig: Abschnitt 5.1s `systemd`-Kind
+braucht für **Lesen** keine sudoers-Regel (`systemctl is-active` darf jeder
+den Status jeder System-Unit abfragen) — bei `--user`-Units gilt das nicht,
+weil sie an die eigene Session-Bus-Instanz des jeweiligen Users gebunden
+sind. Sowohl Status als auch Start/Stop/Restart brauchen hier `sudo -u
+<user>`, auch der reine Statuscheck. Das macht den Kind praktisch identisch
+zu `pm2-root` in Abschnitt 5.2, inklusive desselben 60s-Cooldowns nach einem
+Fehlschlag (siehe `server/src/systemduser/systemduser.service.ts`) — ohne
+den würde ein kaputter/fehlender sudoers-Eintrag beim 3-Sekunden-Statuspoll
+genau denselben Mail-Spam-Vorfall reproduzieren, der `pm2-root` das erste Mal
+passiert ist.
+
+**Einrichtung auf dem echten Server, pro Unit:**
+
+1. Eine eng gefasste `sudoers`-Regel für den Wrapper
+   `scripts/systemd-user/ctl.sh` (Workspace-Repo, nicht Overlay-Repo — läuft
+   dort, weil er nichts Overlay-Spezifisches braucht und derselbe Aufbau wie
+   `scripts/vault/vault-put.sh` ist):
+   ```
+   # /etc/sudoers.d/overlay-<projekt-id> (mit `visudo -f` anlegen, nicht direkt editieren!)
+   overlay ALL=(aaron) NOPASSWD: /home/aaron/.openclaw/workspace/scripts/systemd-user/ctl.sh status <unit>.service, /home/aaron/.openclaw/workspace/scripts/systemd-user/ctl.sh start <unit>.service, /home/aaron/.openclaw/workspace/scripts/systemd-user/ctl.sh stop <unit>.service, /home/aaron/.openclaw/workspace/scripts/systemd-user/ctl.sh restart <unit>.service, /home/aaron/.openclaw/workspace/scripts/systemd-user/ctl.sh logs <unit>.service *, /home/aaron/.openclaw/workspace/scripts/systemd-user/ctl.sh logs-follow <unit>.service
+   ```
+   `(aaron)` statt `(root)`, weil der Wrapper `systemctl --user`/`journalctl
+   --user` als der Unit-Besitzer selbst ausführt — er braucht keine
+   root-Rechte, nur die Identität dieses einen Users. Der eigene User, unter
+   dem der Wrapper läuft (`server/src/systemduser/systemduser.service.ts`s
+   `SYSTEMD_USER`-Konstante), ist heute hart auf `aaron` gesetzt; für einen
+   zweiten Besitzer müsste das erst zu einem Projektfeld werden.
+2. Registrieren per API (keine UI-Kachel dafür, siehe Abschnitt 5.2s
+   API-Beispiel):
+   ```
+   curl -b cookie.txt -X POST https://<tailscale-host>/api/projects \
+     -H "Content-Type: application/json" \
+     -d '{"kind":"systemd-user","id":"mein-dienst","dirName":"mein-dienst","systemdUserUnit":"mein-dienst.service","externalUrl":"https://<tailscale-host>:<port>/"}'
+   ```
+   `externalUrl` muss `https://` sein, gleiche Begründung wie in Abschnitt 5.1.
+
 ## 6. Log-Rotation und Monitoring
 
 PM2s eigene Logs (`~/.pm2/logs/`, sowohl für die verwalteten Web-Apps als auch
