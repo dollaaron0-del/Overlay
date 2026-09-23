@@ -11,6 +11,7 @@ import { MIN_RESEARCH_FLOOR_MINUTES } from "./emmy-categorize.js";
 import { config } from "../config.js";
 import { buildEmmyTurnMessage, sessionKeyFor, turnModelFor } from "./emmy-turn-message.js";
 import { sendEmmyHookTurn } from "../openclaw/openclaw-webhook.js";
+import { modelFailureNote } from "../openclaw/openclaw-chat-completions.js";
 import { noteAnsweredModel } from "./claude-limit-state.js";
 import { renderMarkdownToPdf, pdfFilenameFor } from "./emmy-pdf.js";
 import { saveGeneratedAttachment } from "./emmy-attachments.js";
@@ -140,6 +141,13 @@ const inboundSchema = z
      * trust boundary) — nothing base64-encoded over the wire.
      */
     attachLocalPath: z.string().min(1).max(1024).optional(),
+    /**
+     * Sent by the gateway plugin overlay-run-watch (~/.openclaw/extensions/),
+     * not by a turn: a hook-path turn died in the model chain and will never
+     * post back itself. "text" is then the raw failure reason; it lands as a
+     * notice and ends the "arbeitet daran…" state, but moves no phase.
+     */
+    runFailed: z.boolean().optional(),
   })
   .refine(
     (body) =>
@@ -172,6 +180,7 @@ emmyInboundRouter.post("/", async (req, res) => {
     sourceBound,
     claudeResetHint,
     attachLocalPath,
+    runFailed,
   } = parsed.data;
 
   // Feeds the Claude-limit detector: which model actually answered vs. which
@@ -212,6 +221,16 @@ emmyInboundRouter.post("/", async (req, res) => {
   // or the server restarts, not just while a turn is in flight.
   if (sourcesSearched !== undefined || knowledgeLevel !== undefined) {
     await updateChat(chatId, { sourcesSearched, knowledgeLevel });
+  }
+
+  if (runFailed && text) {
+    console.error(`[emmy] hook turn for ${chatId} failed in the model chain (reported by overlay-run-watch): ${text}`);
+    const note = await appendMessage(chatId, "emmy", modelFailureNote(text));
+    publishEmmyMessage(note);
+    markIdle(chatId);
+    publishEmmyChats(await listChats());
+    res.status(201).json({ ok: true, runFailed: true });
+    return;
   }
 
   if (!text) {

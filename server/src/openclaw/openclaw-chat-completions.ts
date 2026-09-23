@@ -88,6 +88,21 @@ export function isModelTurnFailure(err: unknown): boolean {
   );
 }
 
+/**
+ * Chat notice for a turn that died in the model chain — shared by the
+ * completions path (emmy.routes.ts) and failures the gateway plugin
+ * overlay-run-watch reports back for hook-path turns (emmy-inbound.routes.ts).
+ */
+export function modelFailureNote(reason: string): string {
+  if (/output exceeded limit/i.test(reason)) {
+    return `Deine Nachricht ist gespeichert, aber der Turn ist abgebrochen: Die Antwort des Modells wurde zu groß (meist viele Bilder/Anhänge auf einmal). Schick die Anhänge am besten in kleineren Portionen.\n\n(Technisch: ${reason})`;
+  }
+  if (/rate.?limit|session limit|usage limit|hit your .*limit/i.test(reason)) {
+    return `Deine Nachricht ist gespeichert, aber der Turn ist abgebrochen: Beide Claude-Abos waren gerade am Limit. Schreib nochmal, sobald eins wieder frei ist.\n\n(Technisch: ${reason})`;
+  }
+  return `Deine Nachricht ist gespeichert, aber der Turn ist im Modell abgebrochen — nochmal schreiben hilft meist.\n\n(Technisch: ${reason})`;
+}
+
 interface ChatCompletionsResult {
   /** Full assistant reply, concatenated from streamed deltas. */
   text: string;

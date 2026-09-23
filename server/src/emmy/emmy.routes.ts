@@ -35,7 +35,7 @@ import {
 import type { EmmyCategory, EmmyChat, EmmyMessage, EmmyResearchPhase } from "@overlay/shared";
 import { sendEmmyHookTurnWithFallback } from "../openclaw/openclaw-webhook.js";
 import { runGeneralChatTurn, BothAbosLimitedError, bothLimitedNote } from "./general-chat-turn.js";
-import { isModelTurnFailure } from "../openclaw/openclaw-chat-completions.js";
+import { isModelTurnFailure, modelFailureNote } from "../openclaw/openclaw-chat-completions.js";
 import { saveEmmyAttachments, attachmentsDir } from "./emmy-attachments.js";
 import { resolveSafePath, UnsafePathError } from "../files/safe-path.js";
 import { indexMessageForMemory, retrieveMemory, purgeMessagesFromMemory } from "./emmy-memory.js";
@@ -812,9 +812,7 @@ emmySendRouter.post("/:id/messages", async (req, res) => {
           const note = await appendMessage(
             chat.id,
             "emmy",
-            /output exceeded limit/i.test(reason)
-              ? `Deine Nachricht ist gespeichert, aber der Turn ist abgebrochen: Die Antwort des Modells wurde zu groß (meist viele Bilder/Anhänge auf einmal). Schick die Anhänge am besten in kleineren Portionen.\n\n(Technisch: ${reason})`
-              : `Deine Nachricht ist gespeichert, aber der Turn ist im Modell abgebrochen — nochmal schreiben hilft meist.\n\n(Technisch: ${reason})`,
+            modelFailureNote(reason),
           );
           publishEmmyMessage(note);
           markIdle(chat.id);
