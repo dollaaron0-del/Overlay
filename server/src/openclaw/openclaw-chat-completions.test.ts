@@ -66,3 +66,14 @@ test("waitForGatewayHealthy gives up after the timeout", async () => {
   healthy = false;
   assert.equal(await mod.waitForGatewayHealthy(200, 50), false);
 });
+
+test("isModelTurnFailure: model-chain failures, not transport or limits", () => {
+  assert.equal(mod.isModelTurnFailure(new Error("Claude CLI turn output exceeded limit.")), true);
+  assert.equal(
+    mod.isModelTurnFailure(new Error("FallbackSummaryError: All models failed (2): a: x (format) | b: y (rate_limit)")),
+    true,
+  );
+  assert.equal(mod.isModelTurnFailure(new Error("other side closed")), false);
+  assert.equal(mod.isModelTurnFailure(new Error("Gateway chat/completions stream endete ohne Text")), false);
+  assert.equal(mod.isModelTurnFailure(new Error("You've hit your session limit · resets 11pm")), false);
+});

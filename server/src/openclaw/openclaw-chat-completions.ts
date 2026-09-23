@@ -72,6 +72,22 @@ export function isRateLimitError(err: unknown): boolean {
   return /session limit|usage limit|rate.?limit|hit your limit/i.test((err as Error | undefined)?.message ?? "");
 }
 
+/**
+ * True when the Gateway actually ran the model chain and it failed on the
+ * turn itself (output cap, context overflow, whole chain down) — as opposed
+ * to the transport breaking. Resending the same turn over the hooks path
+ * fails the same way, but there it fails asynchronously: the hooks endpoint
+ * only acknowledges, no reply ever comes back, and the chat sits on
+ * "arbeitet daran…" until the stale sweep (23.09., 22:58: "Claude CLI turn
+ * output exceeded limit." → hooks retry → silent hang). So these must be
+ * shown in the chat instead of retried.
+ */
+export function isModelTurnFailure(err: unknown): boolean {
+  return /output exceeded limit|all models failed|FallbackSummaryError|context.?(length|window|overflow)|prompt is too long|too many tokens/i.test(
+    (err as Error | undefined)?.message ?? "",
+  );
+}
+
 interface ChatCompletionsResult {
   /** Full assistant reply, concatenated from streamed deltas. */
   text: string;
