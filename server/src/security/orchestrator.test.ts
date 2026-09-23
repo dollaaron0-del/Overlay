@@ -171,3 +171,19 @@ test("llmTriage is skipped when OLLAMA_MODEL isn't configured, and never affects
   const summedCounts = Object.values(report.summary).reduce((a, b) => a + b, 0);
   assert.equal(summedCounts, expectedTotal);
 });
+
+test("an aide run that fails itself (exit >= 14) is an error, not a clean 'ok'", { timeout: 30_000 }, async () => {
+  // Real-world case (23.09.2026): `aide --check` without --config exits 17 with
+  // empty stdout; that parsed to zero findings and was reported "ok" nightly.
+  const fakeAide = path.join(tmpCwd, "isolated-bin", "aide");
+  await fs.writeFile(fakeAide, "#!/bin/sh\necho 'ERROR: missing configuration' >&2\nexit 17\n", { mode: 0o755 });
+  try {
+    const report = await orchestrator.runScan();
+    const aide = report.tools.find((t) => t.tool === "aide");
+    assert.ok(aide);
+    assert.equal(aide.status, "error");
+    assert.match(aide.note ?? "", /Exit 17/);
+  } finally {
+    await fs.rm(fakeAide, { force: true });
+  }
+});

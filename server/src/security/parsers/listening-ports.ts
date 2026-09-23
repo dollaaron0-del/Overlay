@@ -45,8 +45,15 @@ function parseListenLines(ssOutput: string): ListenLine[] {
   return lines;
 }
 
+function isLoopback(host: string): boolean {
+  // ss prints interface-scoped binds as "127.0.0.53%lo"; the whole 127/8 block
+  // is loopback (systemd-resolved listens on 127.0.0.53/.54), not just .1.
+  if (host.endsWith("%lo")) return true;
+  return host === "::1" || host === "localhost" || /^127\.\d+\.\d+\.\d+$/.test(host);
+}
+
 function isAllowedHost(host: string, allowedHosts: string[]): boolean {
-  if (host === "127.0.0.1" || host === "::1" || host === "localhost") return true;
+  if (isLoopback(host)) return true;
   return allowedHosts.includes(host);
 }
 

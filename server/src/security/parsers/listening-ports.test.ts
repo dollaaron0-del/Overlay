@@ -60,3 +60,13 @@ tcp    LISTEN  0       128      0.0.0.0:80           0.0.0.0:*
   assert.equal(findings.length, 1);
   assert.doesNotMatch(findings[0].message, /\(/);
 });
+
+test("treats the whole 127/8 block and %lo-scoped binds as loopback (systemd-resolved)", () => {
+  const ss = `Netid  State   Recv-Q  Send-Q   Local Address:Port   Peer Address:Port  Process
+udp    UNCONN  0       0        127.0.0.54:53        0.0.0.0:*          users:(("systemd-resolve",pid=1,fd=1))
+tcp    LISTEN  0       4096     127.0.0.53%lo:53     0.0.0.0:*          users:(("systemd-resolve",pid=1,fd=2))
+tcp    LISTEN  0       128      0.0.0.0:25           0.0.0.0:*          users:(("master",pid=2,fd=3))
+`;
+  const findings = parseListeningPorts(ss, []);
+  assert.deepEqual(findings.map((f) => f.context), ["0.0.0.0:25"]);
+});

@@ -139,8 +139,23 @@ async function runNpmAuditStage(): Promise<ToolResult> {
   };
 }
 
+/** AIDE exit codes 0-7 are a bitmask of detected changes; 14+ mean AIDE itself failed. */
+export const AIDE_FIRST_ERROR_EXIT = 14;
+
 async function runAideStage(): Promise<ToolResult> {
-  return runStage("aide", () => runCommand("aide", ["--check"], { timeoutMs: 60 * 60_000 }), parseAideOutput);
+  return runStage(
+    "aide",
+    async () => {
+      const result = await runCommand("aide", ["--check"], { timeoutMs: 60 * 60_000 });
+      // Without this, a failed run (e.g. exit 17 "missing configuration") had empty
+      // stdout, parsed to zero findings and was reported as "ok" every night.
+      if (result.exitCode !== null && result.exitCode >= AIDE_FIRST_ERROR_EXIT) {
+        throw new Error(`aide --check scheiterte (Exit ${result.exitCode}): ${result.stderr.trim().slice(0, 300)}`);
+      }
+      return result;
+    },
+    parseAideOutput,
+  );
 }
 
 async function runTrivyStage(): Promise<ToolResult> {
