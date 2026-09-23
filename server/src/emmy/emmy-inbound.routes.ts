@@ -14,6 +14,7 @@ import { sendEmmyHookTurn } from "../openclaw/openclaw-webhook.js";
 import { noteAnsweredModel } from "./claude-limit-state.js";
 import { renderMarkdownToPdf, pdfFilenameFor } from "./emmy-pdf.js";
 import { saveGeneratedAttachment } from "./emmy-attachments.js";
+import { resolveSafePath } from "../files/safe-path.js";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -31,6 +32,27 @@ const LOCAL_ATTACH_MIME: Record<string, string> = {
   ".gif": "image/gif",
   ".pdf": "application/pdf",
 };
+
+/**
+ * The one folder attachLocalPath (below) is ever allowed to read from — see
+ * the prompt text in emmy-turn-message.ts, which tells the agent to drop
+ * generated files under /opt/overlay/data/emmy-uploads/ specifically because
+ * "other paths the overlay system user can't read (directory permissions)".
+ * That claim was never actually enforced in code: attachLocalPath used to be
+ * fed straight into fs.readFile, so a value like "/opt/overlay/.env" or
+ * "/etc/passwd" would be read (and attached to the chat, visible to Aaron)
+ * whenever the overlay process happens to have read access to it — e.g. via
+ * prompt injection from a malicious research source tricking the agent into
+ * sending an attachLocalPath outside the intended folder. Only the basename
+ * is taken and resolved against this fixed root so a traversal segment can't
+ * escape it either.
+ */
+const EMMY_UPLOADS_DIR = path.join(process.cwd(), "data", "emmy-uploads");
+
+/** Resolves a requested attachLocalPath to a real file strictly inside EMMY_UPLOADS_DIR. */
+export function resolveEmmyUploadPath(attachLocalPath: string): Promise<string> {
+  return resolveSafePath(EMMY_UPLOADS_DIR, path.basename(attachLocalPath));
+}
 
 /**
  * A short pause before dispatching the "too early" nudge (see the caller).
@@ -223,13 +245,14 @@ emmyInboundRouter.post("/", async (req, res) => {
   }
   if (attachLocalPath) {
     try {
-      const buffer = await fs.readFile(attachLocalPath);
-      const mime = LOCAL_ATTACH_MIME[path.extname(attachLocalPath).toLowerCase()] ?? "application/octet-stream";
-      const saved = await saveGeneratedAttachment(chatId, buffer, path.basename(attachLocalPath), mime);
+      const resolved = await resolveEmmyUploadPath(attachLocalPath);
+      const buffer = await fs.readFile(resolved);
+      const mime = LOCAL_ATTACH_MIME[path.extname(resolved).toLowerCase()] ?? "application/octet-stream";
+      const saved = await saveGeneratedAttachment(chatId, buffer, path.basename(resolved), mime);
       attachments = attachments ? [...attachments, saved] : [saved];
     } catch {
-      // Same reasoning as the PDF case: a bad/missing path must not block the
-      // text reply from landing.
+      // Same reasoning as the PDF case: a bad/missing/outside-the-uploads-
+      // folder path must not block the text reply from landing.
     }
   }
 
