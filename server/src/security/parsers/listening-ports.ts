@@ -58,16 +58,27 @@ function isAllowedHost(host: string, allowedHosts: string[]): boolean {
 }
 
 /**
+ * A known wildcard listener the firewall already confines to the tailnet
+ * (Caddy, SSH, tailscaled, avahi, …). Entries are "tcp/443", "udp/5353" or
+ * "proc:avahi-daemon" (for daemons with random ports).
+ */
+function isExpectedListener(proto: string, port: string, proc: string | undefined, expected: string[]): boolean {
+  return expected.includes(`${proto}/${port}`) || (proc !== undefined && expected.includes(`proc:${proc}`));
+}
+
+/**
  * Parses `ss -tulpn` output and flags any listening socket that isn't bound
  * to loopback or one of the explicitly allowed hosts (the Tailscale bind
  * address, typically) — a nightly check that the "only reachable via
  * Tailscale" network model documented in SECURITY.md actually holds, instead
- * of just being assumed.
+ * of just being assumed. Listeners on the expected list are skipped so a new,
+ * unknown one doesn't drown among the same ~30 known ones every night.
  */
-export function parseListeningPorts(ssOutput: string, allowedHosts: string[]): Finding[] {
+export function parseListeningPorts(ssOutput: string, allowedHosts: string[], expected: string[] = []): Finding[] {
   const findings: Finding[] = [];
   for (const { proto, localAddress, localPort, process: proc } of parseListenLines(ssOutput)) {
     if (isAllowedHost(localAddress, allowedHosts)) continue;
+    if (isExpectedListener(proto, localPort, proc, expected)) continue;
     const processInfo = proc ? ` (${proc})` : "";
     findings.push({
       severity: "high",

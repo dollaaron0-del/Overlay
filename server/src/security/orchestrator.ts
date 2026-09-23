@@ -184,11 +184,14 @@ async function runListeningPortsStage(): Promise<ToolResult> {
         .map((h) => h.trim())
         .filter(Boolean)
     : [config.BIND_ADDRESS];
+  const expectedListeners = config.SECURITY_SCAN_EXPECTED_LISTENERS.split(",")
+    .map((e) => e.trim())
+    .filter(Boolean);
 
   return runStage(
     "listening-ports",
     () => runCommand("ss", ["-tulpn"], { timeoutMs: 30_000 }),
-    (stdout) => parseListeningPorts(stdout, configuredHosts),
+    (stdout) => parseListeningPorts(stdout, configuredHosts, expectedListeners),
   );
 }
 

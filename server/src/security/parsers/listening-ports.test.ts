@@ -70,3 +70,14 @@ tcp    LISTEN  0       128      0.0.0.0:25           0.0.0.0:*          users:((
   const findings = parseListeningPorts(ss, []);
   assert.deepEqual(findings.map((f) => f.context), ["0.0.0.0:25"]);
 });
+
+test("skips expected listeners by proto/port or process, still flags unknown ones", () => {
+  const ss = `Netid  State   Recv-Q  Send-Q   Local Address:Port   Peer Address:Port  Process
+tcp    LISTEN  0       4096     *:443                *:*                users:(("caddy",pid=1,fd=1))
+udp    UNCONN  0       0        0.0.0.0:50179        0.0.0.0:*          users:(("avahi-daemon",pid=2,fd=2))
+udp    UNCONN  0       0        *:443                *:*                users:(("caddy",pid=1,fd=3))
+tcp    LISTEN  0       511      *:7007               *:*                users:(("MainThread",pid=3,fd=4))
+`;
+  const findings = parseListeningPorts(ss, [], ["tcp/443", "proc:avahi-daemon"]);
+  assert.deepEqual(findings.map((f) => f.context), ["*:443", "*:7007"]);
+});

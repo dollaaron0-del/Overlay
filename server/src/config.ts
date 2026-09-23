@@ -96,6 +96,9 @@ const schema = z.object({
   // Comma-separated list of hosts allowed to have listening sockets, on top
   // of loopback (always allowed). Empty means "just BIND_ADDRESS".
   SECURITY_SCAN_ALLOWED_HOSTS: z.string().default(""),
+  // Comma-separated wildcard listeners that are known and firewall-confined
+  // ("tcp/443", "udp/5353", "proc:avahi-daemon") — not reported.
+  SECURITY_SCAN_EXPECTED_LISTENERS: z.string().default(""),
   // Advisory-only LLM triage over the already-computed findings, via a local
   // Ollama instance (see security/ollama-client.ts). Empty OLLAMA_MODEL means
   // "not configured" — the triage stage is then skipped, same as any other
