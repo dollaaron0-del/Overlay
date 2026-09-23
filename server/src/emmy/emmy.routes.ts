@@ -624,6 +624,36 @@ emmySendRouter.post("/:id/messages", async (req, res) => {
     await updateChat(chat.id, { claudeLimitPausedAt: null, claudeLimitPendingFrom: null });
   }
 
+  // Task chats outside research/recurring get the same treatment (Aaron,
+  // 23.09.): no Gemini degrade while both Abos are limited — park the
+  // message, runClaudeLimitResumeTick sends it once an Abo is free.
+  const isPausableTaskChat = chat.kind === "task" && category !== "research" && category !== "recurring";
+  let taskPromptText = text;
+  if (isPausableTaskChat && (chat.claudeLimitPausedAt || (await getClaudeLimit()).limited)) {
+    if ((await getClaudeLimit()).limited) {
+      if (!chat.claudeLimitPausedAt) {
+        const pauseNote = await appendMessage(
+          chat.id,
+          "emmy",
+          "Beide Claude-Abos sind gerade am Limit. Ich weiche nicht auf ein schwächeres Modell aus, sondern schicke deine Nachricht automatisch los, sobald ein Abo wieder frei ist (Prüfung alle ~15 Minuten).",
+        );
+        publishEmmyMessage(pauseNote);
+        await updateChat(chat.id, { claudeLimitPausedAt: new Date().toISOString(), claudeLimitPendingFrom: message.at });
+        await broadcastChats();
+      }
+      res.status(201).json(message);
+      return;
+    }
+    // Limit already over: send what piled up during the pause along with this
+    // one — the follow-up prompt only quotes a 2-message tail otherwise.
+    const pendingFrom = chat.claudeLimitPendingFrom;
+    const pendingTask = pendingFrom ? priorMessages.filter((m) => m.role === "me" && m.at >= pendingFrom) : [];
+    if (pendingTask.length > 0) {
+      taskPromptText = `[Diese Nachrichten kamen, während beide Claude-Abos am Limit waren:]\n\n${[...pendingTask.map((m) => m.text), text].join("\n\n")}`;
+    }
+    await updateChat(chat.id, { claudeLimitPausedAt: null, claudeLimitPendingFrom: null });
+  }
+
   // Deterministic model routing for general + "instant" turns; research and
   // recurring keep their dedicated EMMY_RESEARCH_* / EMMY_RECURRING_* models.
   // A manual pick in the "Modelle" widget still wins outright (below). See
@@ -637,14 +667,14 @@ emmySendRouter.post("/:id/messages", async (req, res) => {
         // General chat never degrades to Gemini/plan-only (Aaron, 19.09.:
         // "Gemini sollte nicht für den Chat benutzt werden") — with both Abos
         // at their limit it pauses and resends instead (general-chat-turn.ts).
-        { claudeLimited: isGeneralCompletionsChat ? false : (await getClaudeLimit()).limited },
+        { claudeLimited: isGeneralCompletionsChat || isPausableTaskChat ? false : (await getClaudeLimit()).limited },
       );
     } catch {
       chatRouting = null;
     }
   }
 
-  const prompt = buildEmmyTurnMessage(chat.title, chat.kind, chat.id, text, recentMessages, category, chat.researchPhase, {
+  const prompt = buildEmmyTurnMessage(chat.title, chat.kind, chat.id, taskPromptText, recentMessages, category, chat.researchPhase, {
     attachmentPaths,
     memoryHits,
     requestFinalDocument,

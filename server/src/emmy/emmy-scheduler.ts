@@ -7,7 +7,7 @@ import { publishEmmyMessage } from "./emmy-bus.js";
 import { markWorking, markIdle, isWorking } from "./emmy-activity.js";
 import { runGeneralChatTurn, BothAbosLimitedError } from "./general-chat-turn.js";
 import { appendAuditEntry } from "../audit/audit-log.js";
-import { loadRoutingCatalog } from "./model-routing.js";
+import { loadRoutingCatalog, resolveChatRouting } from "./model-routing.js";
 import { getClaudeLimit } from "./claude-limit-state.js";
 
 const ACTOR = "emmy-scheduler";
@@ -424,6 +424,34 @@ async function resendPausedGeneralChat(chat: EmmyChat): Promise<void> {
   }
 }
 
+/**
+ * Non-research task chat paused because both Claude Abos were at their limit
+ * (emmy.routes.ts): sends every message Aaron wrote since the pause as one
+ * hook turn on the normal routed chain (Sonnet → Abo B, never Gemini).
+ */
+async function resendPausedTaskChat(chat: EmmyChat): Promise<void> {
+  const from = chat.claudeLimitPendingFrom!;
+  const messages = await listMessages(chat.id);
+  const pending = messages.filter((m) => m.role === "me" && m.at >= from);
+  if (pending.length === 0) {
+    await updateChat(chat.id, { claudeLimitPausedAt: null, claudeLimitPendingFrom: null });
+    return;
+  }
+  const since = new Date(from).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Berlin" });
+  const text = `[Automatisch nachgereicht — beide Claude-Abos waren am Limit. Aarons Nachricht(en) seit ${since}:]\n\n${pending
+    .map((m) => m.text)
+    .join("\n\n")}`;
+  const recentMessages = messages.filter((m) => m.at < from).slice(-2);
+  const prompt = buildEmmyTurnMessage(chat.title, chat.kind, chat.id, text, recentMessages, chat.category, chat.researchPhase, {
+    dueAt: chat.dueAt,
+    isFirstMessage: false,
+  });
+  const routing = await resolveChatRouting({ text, isFirstMessage: false, hasAttachments: false }, { claudeLimited: false });
+  await sendEmmyHookTurnWithFallback(sessionKeyFor(chat.id), `Overlay-Aufgabe: ${chat.title}`, prompt, routing.model, routing.fallbacks);
+  await updateChat(chat.id, { claudeLimitPausedAt: null, claudeLimitPendingFrom: null });
+  markWorking(chat.id, undefined, undefined, chat.category);
+}
+
 export async function runClaudeLimitResumeTick(): Promise<{ resumed: string[]; stillLimited: boolean }> {
   const chats = await listChats();
   const paused = chats.filter((chat) => chat.claudeLimitPausedAt && chat.status !== "done");
@@ -441,6 +469,11 @@ export async function runClaudeLimitResumeTick(): Promise<{ resumed: string[]; s
         // short-lived timer request.
         markWorking(chat.id, "Ein Claude-Abo ist wieder frei — ich schicke deine Nachricht jetzt los…");
         void resendPausedGeneralChat(chat);
+        resumed.push(chat.id);
+        continue;
+      }
+      if (chat.category !== "research" && chat.claudeLimitPendingFrom) {
+        await resendPausedTaskChat(chat);
         resumed.push(chat.id);
         continue;
       }
