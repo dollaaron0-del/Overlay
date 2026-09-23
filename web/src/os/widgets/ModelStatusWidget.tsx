@@ -47,7 +47,10 @@ const ABO_2 = "claude-cli2/claude-opus-5-5";
  * Seit 2026-09-22 wählt der Schalter nur, welches Abo ZUERST drankommt; das
  * andere springt bei einem Limit immer ein (vorher schaltete ein Klick das
  * Ausweichen ganz ab). Die Zeile darunter zeigt, welches Abo wirklich
- * zuletzt geantwortet hat und welches bis wann am Limit ist.
+ * zuletzt geantwortet hat und welches bis wann am Limit ist. Doppelklick auf
+ * einen der beiden Knöpfe löscht den Override wieder (pickModel(null)) und
+ * geht zurück auf Automatisch (Standard + Fallback) — ohne die zusätzliche
+ * Menü-Interaktion, die ein dritter sichtbarer Button gewesen wäre.
  * Datenquelle: GET /api/system/models (server/src/system-models.ts).
  */
 export function ModelStatusWidget() {
@@ -63,7 +66,7 @@ export function ModelStatusWidget() {
     return () => clearInterval(interval);
   }, []);
 
-  const pickModel = async (model: string) => {
+  const pickModel = async (model: string | null) => {
     setSaving(true);
     try {
       await api.post("/api/system/model-override", { model });
@@ -100,7 +103,7 @@ export function ModelStatusWidget() {
         className="emmy2-model-toggle"
         role="radiogroup"
         aria-label="Welches Claude-Abo zuerst drankommt"
-        title="Dieses Abo kommt zuerst dran — ist es am Limit, springt das andere automatisch ein."
+        title="Dieses Abo kommt zuerst dran — ist es am Limit, springt das andere automatisch ein. Doppelklick: zurück auf Automatisch (Standard + Fallback)."
       >
         <span className={`emmy2-model-toggle-thumb${isAbo2 ? " right" : ""}`} />
         <button
@@ -110,6 +113,7 @@ export function ModelStatusWidget() {
           aria-checked={!isAbo2}
           disabled={saving || !status}
           onClick={() => void pickModel(ABO_1)}
+          onDoubleClick={() => void pickModel(null)}
         >
           1
         </button>
@@ -120,6 +124,7 @@ export function ModelStatusWidget() {
           aria-checked={isAbo2}
           disabled={saving || !status}
           onClick={() => void pickModel(ABO_2)}
+          onDoubleClick={() => void pickModel(null)}
         >
           2
         </button>
