@@ -203,6 +203,7 @@ emmyInboundRouter.post("/", async (req, res) => {
     const note = await appendMessage(chatId, "emmy", modelFailureNote(text));
     publishEmmyMessage(note);
     markIdle(chatId);
+    if (chat.pendingFinalDocument) await updateChat(chatId, { pendingFinalDocument: false });
     publishEmmyChats(await listChats());
     res.status(201).json({ ok: true, runFailed: true });
     return;
