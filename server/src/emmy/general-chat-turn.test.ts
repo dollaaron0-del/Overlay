@@ -11,7 +11,9 @@ import type { AddressInfo } from "node:net";
 let tmpCwd: string;
 let originalCwd: string;
 let server: http.Server;
+let attachFilePath: string;
 const limited = new Set<string>();
+const timedOut = new Set<string>();
 let lastRanModel = "";
 const received: { model: string; body: string }[] = [];
 
@@ -25,6 +27,13 @@ before(async () => {
   tmpCwd = await fs.mkdtemp(path.join(os.tmpdir(), "overlay-general-turn-test-"));
   process.chdir(tmpCwd);
 
+  // A file Emmy would have dropped into emmy-uploads herself before flagging
+  // it with ATTACH: — see the "preferred Abo answers with a tool-generated
+  // image" test below.
+  attachFilePath = path.join(tmpCwd, "data", "emmy-uploads", "fox.png");
+  await fs.mkdir(path.dirname(attachFilePath), { recursive: true });
+  await fs.writeFile(attachFilePath, "fake-png-bytes");
+
   server = http.createServer((req, res) => {
     let raw = "";
     req.on("data", (c) => (raw += c));
@@ -35,9 +44,14 @@ before(async () => {
         res.writeHead(200, { "content-type": "text/event-stream" });
         if (limited.has(model)) {
           res.write(`data: ${JSON.stringify({ error: { message: "You've hit your session limit · resets 1pm (Europe/Berlin)", type: "rate_limit_error" } })}\n\n`);
+        } else if (timedOut.has(model)) {
+          res.write(`data: ${JSON.stringify({ error: { message: "CLI produced no output for 180s and was terminated." } })}\n\n`);
         } else {
           lastRanModel = model;
-          res.write(`data: ${JSON.stringify({ model: "openclaw/main", choices: [{ delta: { content: `Antwort von ${model}` } }] })}\n\n`);
+          const content = raw.includes("TRIGGER_ATTACH_TEST")
+            ? `Fertig.\nATTACH: ${attachFilePath}`
+            : `Antwort von ${model}`;
+          res.write(`data: ${JSON.stringify({ model: "openclaw/main", choices: [{ delta: { content } }] })}\n\n`);
         }
         res.end("data: [DONE]\n\n");
         return;
@@ -74,6 +88,7 @@ after(async () => {
 
 beforeEach(async () => {
   limited.clear();
+  timedOut.clear();
   received.length = 0;
   // Expire any Abo limits a previous test recorded.
   await abo.markAboLimited(1, Date.now() - 1, null);
@@ -99,6 +114,19 @@ test("preferred Abo answers and is recorded on the reply", async () => {
   assert.equal(result.reply?.aboNote, undefined);
 });
 
+test("a trailing ATTACH: line becomes a real attachment and is stripped from the visible text", async () => {
+  // Regression test for the 2026-10-06 incident: a tool-generated image
+  // (image_generate) came back as a raw "Attachment: /home/aaron/.openclaw/..."
+  // text line the overlay system user can't even read, and was silently lost
+  // across three separate replies. Once Emmy copies the file into
+  // emmy-uploads and flags it with ATTACH:, it must show up as a real
+  // attachment, not as leftover path text.
+  const result = await runTurn("TRIGGER_ATTACH_TEST zeig mir das bild");
+  assert.equal(result.reply?.text, "Fertig.");
+  assert.equal(result.reply?.attachments?.length, 1);
+  assert.equal(result.reply?.attachments?.[0].mimeType, "image/png");
+});
+
 test("limit on Abo 1 → Abo 2 takes over, visibly, with the missed conversation", async () => {
   limited.add("anthropic/claude-sonnet-5");
   const result = await runTurn("zweite Frage");
@@ -109,6 +137,14 @@ test("limit on Abo 1 → Abo 2 takes over, visibly, with the missed conversation
   assert.match(received[1].body, /Verlauf, der dir evtl\. fehlt/);
   assert.match(received[1].body, /hallo/);
   assert.ok(await abo.getAboLimit(1), "Abo 1 is remembered as limited");
+});
+
+test("Abo 1's CLI hangs (watchdog timeout) → Abo 2 takes over, Abo 1 is NOT marked as limited", async () => {
+  timedOut.add("anthropic/claude-sonnet-5");
+  const result = await runTurn("hängt kurz");
+  assert.equal(result.abo, 2);
+  assert.equal(received.length, 2);
+  assert.equal(await abo.getAboLimit(1), null, "a hung process is not a limit — must not be parked");
 });
 
 test("a known-limited Abo is skipped without another request", async () => {

@@ -1,7 +1,5 @@
 import { Router } from "express";
 import { z } from "zod";
-import fs from "node:fs/promises";
-import path from "node:path";
 import type { EmmyAttachment } from "@overlay/shared";
 import { getChat, updateChat, appendMessage, listChats, listMessages } from "./emmy-store.js";
 import { publishEmmyMessage, publishEmmyChats } from "./emmy-bus.js";
@@ -14,46 +12,14 @@ import { sendEmmyHookTurn } from "../openclaw/openclaw-webhook.js";
 import { modelFailureNote } from "../openclaw/openclaw-chat-completions.js";
 import { noteAnsweredModel } from "./claude-limit-state.js";
 import { renderMarkdownToPdf, pdfFilenameFor } from "./emmy-pdf.js";
-import { saveGeneratedAttachment } from "./emmy-attachments.js";
-import { resolveSafePath } from "../files/safe-path.js";
+import { saveGeneratedAttachment, attachLocalUploadFile } from "./emmy-attachments.js";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/**
- * Minimal extension→mime map for attachLocalPath (below) — just enough for
- * the file types Emmy actually produces herself (design drafts, generated
- * docs). Not meant to be exhaustive; saveGeneratedAttachment falls back to a
- * generic "document" kind for anything unrecognized.
- */
-const LOCAL_ATTACH_MIME: Record<string, string> = {
-  ".png": "image/png",
-  ".jpg": "image/jpeg",
-  ".jpeg": "image/jpeg",
-  ".webp": "image/webp",
-  ".gif": "image/gif",
-  ".pdf": "application/pdf",
-};
-
-/**
- * The one folder attachLocalPath (below) is ever allowed to read from — see
- * the prompt text in emmy-turn-message.ts, which tells the agent to drop
- * generated files under /opt/overlay/data/emmy-uploads/ specifically because
- * "other paths the overlay system user can't read (directory permissions)".
- * That claim was never actually enforced in code: attachLocalPath used to be
- * fed straight into fs.readFile, so a value like "/opt/overlay/.env" or
- * "/etc/passwd" would be read (and attached to the chat, visible to Aaron)
- * whenever the overlay process happens to have read access to it — e.g. via
- * prompt injection from a malicious research source tricking the agent into
- * sending an attachLocalPath outside the intended folder. Only the basename
- * is taken and resolved against this fixed root so a traversal segment can't
- * escape it either.
- */
-const EMMY_UPLOADS_DIR = path.join(process.cwd(), "data", "emmy-uploads");
-
-/** Resolves a requested attachLocalPath to a real file strictly inside EMMY_UPLOADS_DIR. */
-export function resolveEmmyUploadPath(attachLocalPath: string): Promise<string> {
-  return resolveSafePath(EMMY_UPLOADS_DIR, path.basename(attachLocalPath));
-}
+// LOCAL_ATTACH_MIME, EMMY_UPLOADS_DIR and resolveEmmyUploadPath moved to
+// emmy-attachments.ts (2026-10-06) so general-chat-turn.ts's ATTACH: marker
+// path can share the exact same allow-listed-folder resolution instead of a
+// second, drifting copy.
 
 /**
  * A short pause before dispatching the "too early" nudge (see the caller).
@@ -263,16 +229,11 @@ emmyInboundRouter.post("/", async (req, res) => {
     }
   }
   if (attachLocalPath) {
-    try {
-      const resolved = await resolveEmmyUploadPath(attachLocalPath);
-      const buffer = await fs.readFile(resolved);
-      const mime = LOCAL_ATTACH_MIME[path.extname(resolved).toLowerCase()] ?? "application/octet-stream";
-      const saved = await saveGeneratedAttachment(chatId, buffer, path.basename(resolved), mime);
-      attachments = attachments ? [...attachments, saved] : [saved];
-    } catch {
-      // Same reasoning as the PDF case: a bad/missing/outside-the-uploads-
-      // folder path must not block the text reply from landing.
-    }
+    // Same reasoning as the PDF case above: a bad/missing/outside-the-
+    // uploads-folder path (swallowed inside attachLocalUploadFile) must not
+    // block the text reply from landing.
+    const saved = await attachLocalUploadFile(chatId, attachLocalPath);
+    if (saved) attachments = attachments ? [...attachments, saved] : [saved];
   }
 
   const message = await appendMessage(

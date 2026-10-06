@@ -10,7 +10,7 @@ import path from "node:path";
 let tmpCwd: string;
 let originalCwd: string;
 let uploadsDir: string;
-let resolveEmmyUploadPath: typeof import("./emmy-inbound.routes.js").resolveEmmyUploadPath;
+let resolveEmmyUploadPath: typeof import("./emmy-attachments.js").resolveEmmyUploadPath;
 
 before(async () => {
   originalCwd = process.cwd();
@@ -30,7 +30,7 @@ before(async () => {
   const secretPath = path.join(tmpCwd, "secret.env");
   await fs.writeFile(secretPath, "TOKEN=top-secret");
 
-  ({ resolveEmmyUploadPath } = await import("./emmy-inbound.routes.js"));
+  ({ resolveEmmyUploadPath } = await import("./emmy-attachments.js"));
 });
 
 after(async () => {

@@ -106,6 +106,10 @@ export function buildEmmyChatCompletionsMessage(
       `Formatier mit Markdown, wenn's klarer wird (Tabellen, \`\`\`mermaid mit mindmap/flowchart TD, \`\`\`chart mit {"type":"bar"|"line","series":[...]}, LaTeX in $$...$$). Shell-Befehle für Aaron in einen eigenen \`\`\`bash-Block (ein Befehl, keine Kommentare davor) — nur so bekommt er im Overlay den "In Terminal"-Knopf.`,
     );
     lines.push("");
+    lines.push(
+      `Hast du selbst eine Datei erzeugt, die Aaron hier als echten Chat-Anhang sehen soll (z. B. ein Bild über dein Bild-Tool): kopiere sie zusätzlich nach /opt/overlay/data/emmy-uploads/ (Weltlese-Rechte setzen, z. B. \`chmod 644\`) und beende deine Antwort mit einer eigenen Zeile \`ATTACH: /opt/overlay/data/emmy-uploads/<dateiname>\` — Overlay hängt sie dann automatisch an deine Nachricht und entfernt die Zeile aus dem sichtbaren Text. Der Pfad, den dein Bild-Tool selbst meldet (z. B. unter /home/aaron/.openclaw/media/...), reicht NICHT: den kann der overlay-Systemuser nicht lesen, deshalb der Zwischenschritt über genau diesen einen Ordner.`,
+    );
+    lines.push("");
     lines.push("--- Aarons Nachricht ---");
   }
   lines.push(userText || "(keine Textnachricht, siehe Anhänge)");

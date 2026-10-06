@@ -4,6 +4,7 @@ import {
   isGatewayConnectionLoss,
   waitForGatewayHealthy,
   isRateLimitError,
+  isBackendTimeoutError,
   fetchSessionModel,
 } from "../openclaw/openclaw-chat-completions.js";
 import { getModelOverride } from "../system/model-override.js";
@@ -22,6 +23,7 @@ import { expiryFromHint, clearClaudeLimit, markBothClaudeAbosLimited } from "./c
 import { appendMessage } from "./emmy-store.js";
 import { publishEmmyMessage } from "./emmy-bus.js";
 import { indexMessageForMemory } from "./emmy-memory.js";
+import { splitAttachMarkers } from "./emmy-attachments.js";
 
 /**
  * One general-chat turn over /v1/chat/completions with the two Claude
@@ -31,6 +33,9 @@ import { indexMessageForMemory } from "./emmy-memory.js";
  *    behind it. (Until 2026-09-22 a pick pinned one Abo with no fallback at
  *    all — a limit on it meant a dead turn while the other Abo sat idle.)
  * 2. An Abo already known to be at its limit is skipped until its reset time.
+ *    Same idea for an Abo whose CLI process just hung (Gateway watchdog killed
+ *    it with no output) — that's this specific process, not a real limit, so
+ *    it's retried on the other Abo immediately rather than parked (2026-09-30).
  * 3. Whichever Abo takes the turn gets the part of the conversation its own
  *    Claude session hasn't seen yet — OpenClaw doesn't carry it across.
  * 4. The Abo that really answered is read back from the Gateway session and
@@ -151,13 +156,20 @@ export async function runGeneralChatTurn(opts: {
     try {
       ({ text } = await sendSurvivingRestart(opts.sessionKey, withHandover(opts.message, missed), requestedModel, opts.onGatewayRestart));
     } catch (err) {
-      if (!isRateLimitError(err)) throw err;
-      const hint = (err as Error).message;
-      const until = expiryFromHint(hint);
-      await markAboLimited(abo, until, hint);
-      noteLimited(until, hint);
-      console.error(`[emmy] Abo ${abo} at its limit (${hint}), trying the other one`);
-      continue;
+      if (isRateLimitError(err)) {
+        const hint = (err as Error).message;
+        const until = expiryFromHint(hint);
+        await markAboLimited(abo, until, hint);
+        noteLimited(until, hint);
+        console.error(`[emmy] Abo ${abo} at its limit (${hint}), trying the other one`);
+        continue;
+      }
+      if (isBackendTimeoutError(err)) {
+        // Not a limit — don't mark/park it, just try the other Abo's process.
+        console.error(`[emmy] Abo ${abo}'s CLI process hung (${(err as Error).message}), trying the other one`);
+        continue;
+      }
+      throw err;
     }
 
     const answeredModel = (await fetchSessionModel(opts.sessionKey)) ?? requestedModel;
@@ -182,7 +194,23 @@ export async function runGeneralChatTurn(opts: {
     // nothing worth showing — match the hooks path's silence instead of
     // showing it (2026-09-19).
     if (text.trim() !== "No response from OpenClaw.") {
-      reply = await appendMessage(opts.chatId, "emmy", text, undefined, false, false, answeredModel, aboNote);
+      // A tool-generated image/file Emmy wants shown as a real attachment
+      // comes back as one or more trailing "ATTACH: <path>" lines (see the
+      // instructions in emmy-turn-message.ts) — pull those out before
+      // storing, so Aaron sees the picture, not a raw server path (2026-10-06,
+      // root-caused from a case where the same image silently failed to
+      // attach across three separate replies).
+      const { text: cleanText, attachments } = await splitAttachMarkers(opts.chatId, text);
+      reply = await appendMessage(
+        opts.chatId,
+        "emmy",
+        cleanText,
+        attachments.length > 0 ? attachments : undefined,
+        false,
+        false,
+        answeredModel,
+        aboNote,
+      );
       publishEmmyMessage(reply);
       void indexMessageForMemory(reply, opts.chatTitle).catch(() => {});
     }

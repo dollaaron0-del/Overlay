@@ -73,6 +73,21 @@ export function isRateLimitError(err: unknown): boolean {
 }
 
 /**
+ * True when the CLI process behind one specific Abo produced no output at
+ * all and the Gateway's watchdog killed it — e.g. "CLI produced no output
+ * for 180s and was terminated." Unlike isModelTurnFailure's cases, this is
+ * backend/process-specific, not turn-specific: the other Abo runs as an
+ * independent `claude` process, so it's very likely unaffected and worth
+ * trying. The Gateway's own fallback chain does NOT hop to the other Abo for
+ * this failure reason (a `reason=timeout` classification is currently a dead
+ * end there), so Overlay has to do it — see general-chat-turn.ts's retry loop
+ * and memory/claude-abo-fallback-diagnose.md (2026-09-30 stall, 10:33–10:36).
+ */
+export function isBackendTimeoutError(err: unknown): boolean {
+  return /produced no output for \d+s and was terminated/i.test((err as Error | undefined)?.message ?? "");
+}
+
+/**
  * True when the Gateway actually ran the model chain and it failed on the
  * turn itself (output cap, context overflow, whole chain down) — as opposed
  * to the transport breaking. Resending the same turn over the hooks path
