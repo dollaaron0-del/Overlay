@@ -12,7 +12,7 @@ import { sendEmmyHookTurn } from "../openclaw/openclaw-webhook.js";
 import { modelFailureNote } from "../openclaw/openclaw-chat-completions.js";
 import { noteAnsweredModel } from "./claude-limit-state.js";
 import { renderMarkdownToPdf, pdfFilenameFor } from "./emmy-pdf.js";
-import { saveGeneratedAttachment, attachLocalUploadFile } from "./emmy-attachments.js";
+import { saveGeneratedAttachment, attachLocalUploadFile, splitAttachMarkers } from "./emmy-attachments.js";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -235,11 +235,16 @@ emmyInboundRouter.post("/", async (req, res) => {
     const saved = await attachLocalUploadFile(chatId, attachLocalPath);
     if (saved) attachments = attachments ? [...attachments, saved] : [saved];
   }
+  // Same "ATTACH: <path>" convention as the chat/completions path, so a
+  // background worker's self-report (scripts/notify-overlay.sh) can ship
+  // several images/files in one message (2026-10-06).
+  const split = await splitAttachMarkers(chatId, text);
+  if (split.attachments.length > 0) attachments = [...(attachments ?? []), ...split.attachments];
 
   const message = await appendMessage(
     chatId,
     "emmy",
-    text,
+    split.text || "📎",
     attachments,
     isFinalDocument,
     needsClarification === true,

@@ -84,6 +84,9 @@ const LOCAL_ATTACH_MIME: Record<string, string> = {
   ".webp": "image/webp",
   ".gif": "image/gif",
   ".pdf": "application/pdf",
+  // Documents too, so a background worker's report can ship them with a
+  // proper type instead of octet-stream (2026-10-06).
+  ...Object.fromEntries(Object.entries(KNOWN_TYPES).map(([mime, { ext }]) => [`.${ext}`, mime])),
 };
 
 /**
