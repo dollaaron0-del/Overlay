@@ -93,21 +93,34 @@ export function expiryFromHint(hint: string | undefined): number {
     if (ampm[3] === "pm") hours += 12;
     const target = new Date();
     target.setHours(hours, Number(ampm[2] ?? 0), 0, 0);
-    let t = target.getTime();
-    if (t <= now) t += 24 * 3_600_000;
-    return Math.min(t + 60_000, now + MAX_TTL_MS);
+    return expiryFromClock(target.getTime(), now);
   }
 
   const clock = h.match(/\b(\d{1,2}):(\d{2})\b/);
   if (clock) {
     const target = new Date();
     target.setHours(Number(clock[1]), Number(clock[2]), 0, 0);
-    let t = target.getTime();
-    if (t <= now) t += 24 * 3_600_000; // already passed today -> tomorrow
-    return Math.min(t + 60_000, now + MAX_TTL_MS);
+    return expiryFromClock(target.getTime(), now);
   }
 
   return now + DEFAULT_TTL_MS;
+}
+
+/**
+ * A reset clock time that already passed today is ambiguous: Claude keeps
+ * answering "resets 9am" for a few minutes after a 9am reset (seen 07.10.,
+ * Abo 1 still refused at 09:10, worked at 09:14), but a weekly limit that
+ * resets tomorrow 9am reads the same. Treating it as "tomorrow" locked a
+ * freshly-reset Abo out for the 8h cap — so retry soon instead; a real
+ * tomorrow-limit just costs one quick refusal per retry.
+ */
+const RECENTLY_PASSED_MS = 3 * 3_600_000;
+const RECHECK_SOON_MS = 10 * 60_000;
+
+function expiryFromClock(target: number, now: number): number {
+  if (target <= now && now - target < RECENTLY_PASSED_MS) return now + RECHECK_SOON_MS;
+  const t = target <= now ? target + 24 * 3_600_000 : target; // passed long ago -> tomorrow
+  return Math.min(t + 60_000, now + MAX_TTL_MS);
 }
 
 /** Called by the dispatch right after it hands a general/instant turn to the gateway. */

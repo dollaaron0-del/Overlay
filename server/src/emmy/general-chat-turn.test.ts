@@ -177,3 +177,12 @@ test("expiryFromHint reads Claude's '1pm' style reset time", () => {
   assert.equal(t.getHours(), h24);
   assert.equal(t.getMinutes(), 1); // +1 min safety margin
 });
+
+test("expiryFromHint retries soon when the reset time just passed", () => {
+  // 07.10.: "resets 9am" still came back at 09:10 — must not lock the Abo out until the 8h cap.
+  const passed = new Date(Date.now() - 3_600_000);
+  const h24 = passed.getHours();
+  const hint = `You've hit your weekly limit · resets ${h24 % 12 === 0 ? 12 : h24 % 12}${h24 < 12 ? "am" : "pm"} (Europe/Berlin)`;
+  const wait = limitState.expiryFromHint(hint) - Date.now();
+  assert.ok(wait > 0 && wait <= 10 * 60_000, `expected a quick recheck, got ${wait} ms`);
+});
