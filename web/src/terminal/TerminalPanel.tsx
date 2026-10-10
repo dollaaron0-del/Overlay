@@ -92,11 +92,28 @@ export function TerminalPanel({
     // ResizeObserver subscription itself — leaving the terminal stuck at
     // its default 80x24 size for the lifetime of the mount, immune to any
     // later resize. Swallow and retry on the next frame instead.
+    //
+    // fit() itself also has a separate, unrelated side effect worth
+    // guarding against: xterm's reflow-on-resize resets the scroll
+    // viewport to the top of the scrollback buffer rather than preserving
+    // the user's position (Aaron, 2026-10-10: "scrollt bei jeder Aktion
+    // ganz nach oben" — happens on every resize, including incidental ones
+    // from unrelated page layout changes, e.g. a new chat message growing
+    // the panel next to this one and nudging the ResizeObserver). The fix
+    // most of xterm's own userbase converges on: only restore scroll if
+    // the user was already following the live output (viewportY === baseY)
+    // before the fit — someone deliberately scrolled back into history
+    // should stay there, not get force-scrolled to bottom either.
+    const fitPreservingScroll = () => {
+      const wasAtBottom = term.buffer.active.viewportY >= term.buffer.active.baseY;
+      fitAddon.fit();
+      if (wasAtBottom) term.scrollToBottom();
+    };
     const safeFit = () => {
       try {
-        fitAddon.fit();
+        fitPreservingScroll();
       } catch {
-        requestAnimationFrame(() => fitAddon.fit());
+        requestAnimationFrame(() => fitPreservingScroll());
       }
     };
 
