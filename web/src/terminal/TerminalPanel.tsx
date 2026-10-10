@@ -104,10 +104,32 @@ export function TerminalPanel({
     // the user was already following the live output (viewportY === baseY)
     // before the fit — someone deliberately scrolled back into history
     // should stay there, not get force-scrolled to bottom either.
+    //
+    // Checking that per fit() call isn't enough on its own, though: dragging
+    // the host-terminal window's resize handle (HostTerminalWindow) fires a
+    // fit() on practically every animation frame for as long as the drag
+    // lasts, and each reflow can nudge viewportY a hair short of the new
+    // baseY. The very next call then reads "not at bottom" off that
+    // already-nudged state, skips the restore, and the gesture ends wherever
+    // that partial drift left it — which in practice is back at the top
+    // (Aaron, 2026-10-10, still broken after the first fix: "wenn ich die
+    // Größe des Fensters ändere"). Treat fit() calls under ~150ms apart as
+    // one continuous resize gesture and decide "was at bottom" only once, at
+    // its start, re-applying that same decision — including forcing the
+    // scroll back down every single time — for the rest of the burst. A
+    // fresh decision is only made again once the gesture has gone quiet.
+    let burstStickToBottom: boolean | null = null;
+    let burstTimer: ReturnType<typeof setTimeout> | null = null;
     const fitPreservingScroll = () => {
-      const wasAtBottom = term.buffer.active.viewportY >= term.buffer.active.baseY;
+      if (burstStickToBottom === null) {
+        burstStickToBottom = term.buffer.active.viewportY >= term.buffer.active.baseY;
+      }
       fitAddon.fit();
-      if (wasAtBottom) term.scrollToBottom();
+      if (burstStickToBottom) term.scrollToBottom();
+      if (burstTimer) clearTimeout(burstTimer);
+      burstTimer = setTimeout(() => {
+        burstStickToBottom = null;
+      }, 150);
     };
     const safeFit = () => {
       try {
@@ -345,6 +367,7 @@ export function TerminalPanel({
     return () => {
       cancelAnimationFrame(raf);
       clearTimeout(lateFit);
+      if (burstTimer) clearTimeout(burstTimer);
       oscClipboardHandler.dispose();
       resizeObserver.disconnect();
       window.visualViewport?.removeEventListener("resize", safeFit);
