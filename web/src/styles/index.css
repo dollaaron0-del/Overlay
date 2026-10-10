@@ -1325,8 +1325,17 @@ button.active {
 
 /* --- Emmy Multi-Chat --- */
 
+/* Column, not row: the only non-fixed-position children here are the
+   ClaudeLimitBanner (when shown) and the active view (.emmy2-center-stage or
+   .emmy2-main). As a row, the banner's auto flex-basis claimed its full
+   unwrapped text width as a column next to the chat instead of sitting above
+   it, squeezing the real content to a sliver on the right and the sidebar
+   trigger underneath it unreachable (Aaron, 2026-10-10). The sidebar itself
+   and its trigger button are position:fixed, so they're unaffected either
+   way. */
 .emmy2-app {
   display: flex;
+  flex-direction: column;
   height: 100%;
   min-height: 0;
   width: 100%;
