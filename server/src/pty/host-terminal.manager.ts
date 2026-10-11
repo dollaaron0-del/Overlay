@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { config } from "../config.js";
-import { PtySession } from "./pty.session.js";
+import { PtySession, sanitizeTmuxSessionName } from "./pty.session.js";
 
 // Host-onto-itself ptys — deliberately outside any project's bubblewrap
 // sandbox (see sandbox.ts), so they can run commands that don't belong to one
@@ -11,6 +11,9 @@ import { PtySession } from "./pty.session.js";
 // at once (Aaron opening several host terminals side by side); each one
 // surviving reconnects (same reasoning as project sessions, see
 // pty.manager.ts) is still the point — there just isn't only ever one anymore.
+// Each is also tmux-backed (pty.session.ts's tmuxSessionName), so a running
+// command in here — this is the terminal the Claude CLI itself runs in —
+// survives an Overlay restart too, not just a dropped websocket.
 const sessions = new Map<string, PtySession>();
 
 /**
@@ -108,7 +111,7 @@ export function getOrCreateHostSession(id: string): PtySession {
   // Also override the inherited $SHELL: anything the user starts in here
   // (git's editor, sudo, tmux, a script asking "what shell am I in?") would
   // otherwise re-derive the same nologin path this function just rejected.
-  const session = new PtySession(shell, [], resolveHostCwd(), { SHELL: shell });
+  const session = new PtySession(shell, [], resolveHostCwd(), { SHELL: shell }, sanitizeTmuxSessionName(`host-${id}`));
   sessions.set(id, session);
   session.onExit(() => {
     if (sessions.get(id) === session) sessions.delete(id);

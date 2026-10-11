@@ -5,7 +5,7 @@ import type { Project } from "../projects/projects.types.js";
 import { ensureProjectClaudeHome, hasExistingConversation, sharedClaudeHomeDir, sharedCredentialsFile } from "./claude-home.js";
 import { ensureGitCredentialHelper } from "./git-credentials.js";
 import { buildSandboxCommand } from "./sandbox.js";
-import { PtySession } from "./pty.session.js";
+import { PtySession, sanitizeTmuxSessionName } from "./pty.session.js";
 
 const sessions = new Map<string, PtySession>();
 
@@ -57,19 +57,23 @@ export function getOrCreateSession(project: Project): PtySession {
   const claudeHome = ensureProjectClaudeHome(project.id, cwd);
   ensureGitCredentialHelper(cwd);
 
-  // A fresh PtySession here always means the previous claude process is
-  // gone — either this project's terminal was never opened, or (the common
-  // case now that overlay-check-update.timer restarts the server on its
-  // own) an update just killed every running pty. --continue resumes the
-  // most recent conversation for this cwd so reopening a project after a
-  // restart lands back in the existing chat instead of a blank one. Only
-  // added when a transcript for this cwd actually exists: Claude Code does
-  // NOT fall back to a fresh session when there is nothing to resume — it
-  // prints "No conversation found to continue" and exits immediately,
-  // which would kill a brand-new project's very first terminal before the
-  // user can type anything. Only added for the real CLI — CLAUDE_COMMAND is
-  // overridden to e.g. "bash" for local pty-plumbing tests, which doesn't
-  // understand this flag.
+  // --continue resumes the most recent conversation for this cwd. Below,
+  // the pty itself now survives a server restart (tmuxSessionName — see
+  // pty.session.ts), so a fresh PtySession *object* here no longer implies a
+  // fresh underlying process: tmux's `-A` re-attaches to whatever is still
+  // running under this project's session name and ignores the command/args
+  // built below entirely in that case. This flag still matters for the
+  // genuinely new cases — a project terminal that was never opened, or a
+  // tmux session that was deliberately killed ("Neu starten") or that
+  // outlived even tmux (e.g. the server's disk was wiped) — so reopening a
+  // project lands back in the existing chat instead of a blank one rather
+  // than a brand-new one. Only added when a transcript for this cwd
+  // actually exists: Claude Code does NOT fall back to a fresh session when
+  // there is nothing to resume — it prints "No conversation found to
+  // continue" and exits immediately, which would kill a brand-new project's
+  // very first terminal before the user can type anything. Only added for
+  // the real CLI — CLAUDE_COMMAND is overridden to e.g. "bash" for local
+  // pty-plumbing tests, which doesn't understand this flag.
   const claudeArgs =
     config.CLAUDE_COMMAND === "claude" && hasExistingConversation(claudeHome, cwd) ? ["--continue"] : [];
 
@@ -89,10 +93,16 @@ export function getOrCreateSession(project: Project): PtySession {
       })
     : { command: config.CLAUDE_COMMAND, args: claudeArgs };
 
-  const session = new PtySession(command, args, cwd, {
-    CLAUDE_CONFIG_DIR: claudeHome,
-    ...(config.GIT_SANDBOX_PUSH_TOKEN ? { GH_TOKEN: config.GIT_SANDBOX_PUSH_TOKEN } : {}),
-  });
+  const session = new PtySession(
+    command,
+    args,
+    cwd,
+    {
+      CLAUDE_CONFIG_DIR: claudeHome,
+      ...(config.GIT_SANDBOX_PUSH_TOKEN ? { GH_TOKEN: config.GIT_SANDBOX_PUSH_TOKEN } : {}),
+    },
+    sanitizeTmuxSessionName(`project-${project.id}`),
+  );
   sessions.set(project.id, session);
   session.onExit(() => {
     if (sessions.get(project.id) === session) sessions.delete(project.id);

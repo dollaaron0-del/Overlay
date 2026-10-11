@@ -1,11 +1,103 @@
 import * as pty from "node-pty";
 import type { IPty } from "node-pty";
+import { execFile, execFileSync } from "node:child_process";
 
 const SCROLLBACK_MAX_CHARS = 1_000_000; // ~1MB of terminal output
 /** `ESC ] 52 ; <params> ; <payload>` terminated by BEL or ST. */
 const OSC_52 = /\x1b\]52;[^\x07\x1b]*(?:\x07|\x1b\\)/g;
 const INITIAL_COLS = 80;
 const INITIAL_ROWS = 24;
+
+/**
+ * Turns a project id / host-terminal id into a valid, collision-safe tmux
+ * session name. tmux session names can't contain `:` (it separates
+ * session:window.pane in target syntax) and a bare `.` is asking for
+ * trouble in the same way, so anything outside a safe set gets replaced.
+ * The `overlay-` prefix namespaces these away from any session someone
+ * might start by hand on the same machine.
+ */
+export function sanitizeTmuxSessionName(rawId: string): string {
+  const safe = rawId.replace(/[^a-zA-Z0-9_-]/g, "-");
+  return `overlay-${safe}`;
+}
+
+/**
+ * Settings every PtySession-owned tmux session needs, applied with `-g` so
+ * setting them once covers every session this server ever creates (tmux
+ * options at that scope live on the *server*, not the session — the first
+ * session to exist already brought the server up).
+ *
+ *  - set-clipboard on: without it, the claude CLI's OSC 52 "copied the login
+ *    link to your clipboard" never reaches the browser — tmux swallows OSC
+ *    52 by default and only forwards it with this on (confirmed in an
+ *    isolated repro, 2026-10-11: off -> byte never reaches the attached
+ *    client; on -> it does).
+ *  - prefix None: tmux's own prefix key (Ctrl+B by default) would otherwise
+ *    intercept that exact keystroke before it ever reaches the shell/CLI
+ *    inside — breaking bash's own Ctrl+B (cursor back one character) the
+ *    moment a session is tmux-backed. Confirmed in the same repro: with the
+ *    default prefix, a Ctrl+B typed into the pane vanishes into tmux and
+ *    never reaches bash; with prefix None, bash's own readline handles it
+ *    correctly. Nothing here ever needs tmux's own command mode — every
+ *    interaction with tmux itself happens out-of-band via the `tmux`
+ *    CLI (new-session/kill-session/capture-pane), never through the
+ *    attached pane — so losing the prefix costs nothing.
+ *  - history-limit: tmux's own default (2000) is generously short next to
+ *    hours of Claude CLI output; a generous limit here is what makes
+ *    capture-pane below worth doing at all.
+ *
+ * Retries briefly: this runs right after spawning a *brand new* session, so
+ * the tmux server can still be mid-startup for the first call or two.
+ */
+function applyTmuxServerDefaults(attempt = 0): void {
+  const MAX_ATTEMPTS = 5;
+  try {
+    execFileSync("tmux", ["set-option", "-g", "set-clipboard", "on"]);
+    execFileSync("tmux", ["set-option", "-g", "prefix", "None"]);
+    execFileSync("tmux", ["set-option", "-g", "history-limit", "50000"]);
+  } catch {
+    if (attempt < MAX_ATTEMPTS) {
+      setTimeout(() => applyTmuxServerDefaults(attempt + 1), 150);
+    }
+    // Past MAX_ATTEMPTS: leave tmux on its defaults rather than retrying
+    // forever — the session itself still works, just without OSC 52 /
+    // without the prefix freed up, which is survivable.
+  }
+}
+
+/**
+ * Best-effort history replay for a client attaching to a tmux session that
+ * already existed before this PtySession object did — i.e. the session
+ * survived an Overlay restart, but this in-memory `scrollback` string is a
+ * brand new empty one. Without this, a reattached client would only see
+ * whatever tmux's own attach redraw repaints (one screenful, live, with
+ * correct colors — that part needs no help, see the onData handler below)
+ * and nothing from further back, even though tmux itself still has it.
+ *
+ * `-p` (plain text, no SGR colour codes) loses formatting for exactly this
+ * replayed slice; the live redraw right after it is in full color as
+ * always, so only scrolled-past history looks plain — a reasonable trade
+ * for not losing it outright. Silently returns "" on any failure (e.g.
+ * called a few ms too early on a session that's still being created, where
+ * there's nothing worth capturing yet anyway).
+ */
+function captureTmuxHistory(sessionName: string): string {
+  try {
+    return execFileSync("tmux", ["capture-pane", "-t", sessionName, "-p", "-S", "-"], {
+      encoding: "utf8",
+      timeout: 2000,
+    });
+  } catch {
+    return "";
+  }
+}
+
+function killTmuxSession(sessionName: string): void {
+  execFile("tmux", ["kill-session", "-t", sessionName], () => {
+    // Best effort — if the session is already gone there's nothing to do,
+    // and there's no one left to report a different failure to.
+  });
+}
 
 export class PtySession {
   readonly proc: IPty;
@@ -26,15 +118,49 @@ export class PtySession {
   private readonly attachedClients = new Set<string>();
   private cols = INITIAL_COLS;
   private rows = INITIAL_ROWS;
+  private readonly tmuxSessionName?: string;
 
-  constructor(command: string, args: string[], cwd: string, env: Record<string, string> = {}) {
-    this.proc = pty.spawn(command, args, {
+  /**
+   * `tmuxSessionName`, when given, runs the command inside `tmux new-session
+   * -A -s <name>` instead of spawning it directly. `-A` ("attach-or-create")
+   * is the whole point: if a session by that name is still running — the
+   * ordinary case after an Overlay restart, since tmux's server is a
+   * separate process tree pm2 never touches — this attaches to the *already
+   * running* command (Claude CLI mid-task and all) instead of starting a
+   * new one. Without a name, behaviour is unchanged from before (used by
+   * tests, which have no interest in a real tmux round-trip).
+   *
+   * Only wraps the *outer* spawn; a sandboxed command (see sandbox.ts) is
+   * still passed in command+args exactly as built by the caller and simply
+   * becomes tmux's pane command. `buildSandboxCommand`'s `--die-with-parent`
+   * then ties the sandbox to tmux's pane process rather than to this Node
+   * process, which is the point — it still cannot outlive its session, just
+   * a longer-lived one than before.
+   */
+  constructor(
+    command: string,
+    args: string[],
+    cwd: string,
+    env: Record<string, string> = {},
+    tmuxSessionName?: string,
+  ) {
+    this.tmuxSessionName = tmuxSessionName;
+    const [spawnCommand, spawnArgs] = tmuxSessionName
+      ? ["tmux", ["new-session", "-A", "-s", tmuxSessionName, "--", command, ...args]]
+      : [command, args];
+
+    this.proc = pty.spawn(spawnCommand, spawnArgs, {
       name: "xterm-256color",
       cols: INITIAL_COLS,
       rows: INITIAL_ROWS,
       cwd,
       env: { ...(process.env as Record<string, string>), ...env },
     });
+
+    if (tmuxSessionName) {
+      applyTmuxServerDefaults();
+      this.scrollback = captureTmuxHistory(tmuxSessionName);
+    }
 
     this.proc.onData((chunk) => {
       this.scrollback += chunk;
@@ -176,7 +302,16 @@ export class PtySession {
     return () => this.exitSubscribers.delete(listener);
   }
 
+  /**
+   * Tears the session down for real. For a tmux-backed session this also
+   * kills the tmux session itself, not just this process's attached client —
+   * otherwise "Neu starten" on a wedged Claude CLI would only detach from it,
+   * and the very next connection would re-attach to the exact same stuck
+   * session instead of a fresh one.
+   */
   kill(): void {
-    if (!this.exited) this.proc.kill();
+    if (this.exited) return;
+    if (this.tmuxSessionName) killTmuxSession(this.tmuxSessionName);
+    this.proc.kill();
   }
 }
