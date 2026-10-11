@@ -1833,10 +1833,13 @@ button.active {
   text-align: left;
 }
 
-/* Zeitstempel nur bei Hover (Maus am Display), sonst so ruhig wie möglich.
-   max-height/margin bleiben bei 0, solange nicht gehovert — sonst reserviert
-   der unsichtbare Footer trotzdem Platz und die Bubble wirkt unten größer
-   als oben (Aaron 12.09.). */
+/* Zeitstempel nur nach Antippen/Anklicken, sonst so ruhig wie möglich.
+   max-height/margin bleiben bei 0, solange die Bubble nicht angeklickt ist —
+   sonst reserviert der unsichtbare Footer trotzdem Platz und die Bubble
+   wirkt unten größer als oben (Aaron 12.09.). War ursprünglich per :hover
+   ausgelöst, das aber schon beim bloßen Drüberfahren mit der Maus "ausfuhr"
+   (Aaron 11.10.) — jetzt ein Klick-Toggle (MessageBubble.showFooter) statt
+   einer reinen CSS-Hover-Regel. */
 .emmy2-center-thread .emmy2-bubble-footer {
   margin-top: 0;
   max-height: 0;
@@ -1848,7 +1851,7 @@ button.active {
     margin-top var(--motion-fast) var(--ease-tactile);
 }
 
-.emmy2-center-thread .emmy2-bubble:hover .emmy2-bubble-footer {
+.emmy2-center-thread .emmy2-bubble.emmy2-bubble-footer-open .emmy2-bubble-footer {
   margin-top: var(--space-1);
   max-height: 24px;
   opacity: 0.55;

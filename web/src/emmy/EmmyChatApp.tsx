@@ -1818,8 +1818,16 @@ function MessageBubble({
   void onOpenDocument;
   void onImplementInProject;
   void onOpenTopicWindow;
+  // Startseiten-Verlauf blendet Zeitstempel/Abo-Label standardmäßig aus (s.
+  // .emmy2-center-thread .emmy2-bubble-footer) — früher per :hover, was aber
+  // schon beim bloßen Drüberfahren mit der Maus "ausfuhr" (Aaron 11.10.).
+  // Jetzt ein expliziter Klick-Toggle statt eines reinen CSS-Hover-Effekts.
+  const [showFooter, setShowFooter] = useState(false);
   return (
-    <div className={`emmy2-bubble emmy2-bubble-${message.role}`}>
+    <div
+      className={`emmy2-bubble emmy2-bubble-${message.role}${showFooter ? " emmy2-bubble-footer-open" : ""}`}
+      onClick={() => setShowFooter((v) => !v)}
+    >
       {message.role === "emmy" && message.aboNote && <span className="emmy2-abo-note">↪ {message.aboNote}</span>}
       {needsClarification && <span className="emmy2-clarify-badge">Rückfrage vor der Recherche</span>}
       {message.text &&
