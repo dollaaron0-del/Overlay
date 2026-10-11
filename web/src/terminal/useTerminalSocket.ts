@@ -12,6 +12,28 @@ export type ConnectionStatus = "connecting" | "connected" | "reconnecting";
 // socket, which is the common iOS/Tailscale failure mode.
 const PTY_IDLE_TIMEOUT_MS = 45_000;
 
+// Same xterm.js viewport/scrollbar desync as the resize fix in TerminalPanel
+// (upstream https://github.com/xtermjs/xterm.js/issues/6172), but hit from
+// the write side instead of resize: xterm's default 1000-line scrollback
+// means a long-running session (hours of Claude CLI output) eventually
+// starts trimming old lines on every incoming chunk, which moves ybase out
+// from under the viewport's cached scroll position the same way a resize
+// reflow does — without ever telling the viewport its position is stale.
+// Aaron, 2026-10-11 evening: the jump-to-top also happened "bei Antworten
+// geben" (new output arriving), hours after the resize fix had already been
+// confirmed fixed for dragging — a different trigger for the same
+// underlying bug. `write()`'s callback fires once the chunk is fully parsed,
+// so the pre/post buffer check brackets the actual mutation instead of
+// racing it.
+function writeFollowingScroll(terminal: Terminal, chunk: string) {
+  const wasAtBottom = terminal.buffer.active.viewportY >= terminal.buffer.active.baseY;
+  terminal.write(chunk, () => {
+    if (!wasAtBottom) return;
+    terminal.scrollLines(1);
+    terminal.scrollToBottom();
+  });
+}
+
 /**
  * Binds an xterm.js Terminal instance to a pty WebSocket at `wsPath` (e.g.
  * `/ws/pty/:projectId` for a project's terminal, `/ws/host-terminal` for the
@@ -73,7 +95,7 @@ export function useTerminalSocket(
     if (sendPasteRef) sendPasteRef.current = (text) => socket.send({ type: "paste", data: text });
 
     const unsubscribe = socket.onMessage((msg) => {
-      if (msg.type === "data") terminal.write(msg.chunk);
+      if (msg.type === "data") writeFollowingScroll(terminal, msg.chunk);
       else if (msg.type === "ping") socket.send({ type: "pong" });
       else if (msg.type === "exit") terminal.write(`\r\n[Prozess beendet, Code ${msg.code}]\r\n`);
     });
