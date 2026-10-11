@@ -94,42 +94,49 @@ export function TerminalPanel({
     // later resize. Swallow and retry on the next frame instead.
     //
     // fit() itself also has a separate, unrelated side effect worth
-    // guarding against: xterm's reflow-on-resize resets the scroll
-    // viewport to the top of the scrollback buffer rather than preserving
-    // the user's position (Aaron, 2026-10-10: "scrollt bei jeder Aktion
-    // ganz nach oben" — happens on every resize, including incidental ones
-    // from unrelated page layout changes, e.g. a new chat message growing
-    // the panel next to this one and nudging the ResizeObserver). The fix
-    // most of xterm's own userbase converges on: only restore scroll if
-    // the user was already following the live output (viewportY === baseY)
-    // before the fit — someone deliberately scrolled back into history
-    // should stay there, not get force-scrolled to bottom either.
+    // guarding against: xterm's reflow-on-resize can leave the scroll
+    // viewport somewhere other than where the user had it (Aaron,
+    // 2026-10-10: "scrollt bei jeder Aktion ganz nach oben"). The fix most
+    // of xterm's own userbase converges on: only restore scroll if the user
+    // was already following the live output (viewportY === baseY) before
+    // the fit — someone deliberately scrolled back into history should
+    // stay there, not get force-scrolled to bottom either.
     //
-    // Checking that per fit() call isn't enough on its own, though: dragging
-    // the host-terminal window's resize handle (HostTerminalWindow) fires a
-    // fit() on practically every animation frame for as long as the drag
-    // lasts, and each reflow can nudge viewportY a hair short of the new
-    // baseY. The very next call then reads "not at bottom" off that
-    // already-nudged state, skips the restore, and the gesture ends wherever
-    // that partial drift left it — which in practice is back at the top
-    // (Aaron, 2026-10-10, still broken after the first fix: "wenn ich die
-    // Größe des Fensters ändere"). Treat fit() calls under ~150ms apart as
-    // one continuous resize gesture and decide "was at bottom" only once, at
-    // its start, re-applying that same decision — including forcing the
-    // scroll back down every single time — for the rest of the burst. A
-    // fresh decision is only made again once the gesture has gone quiet.
-    let burstStickToBottom: boolean | null = null;
-    let burstTimer: ReturnType<typeof setTimeout> | null = null;
+    // Two prior attempts at this (2026-10-10, commits d914572 and 2fee86e)
+    // both applied that restore on every single fit() call (2026-10-10,
+    // d914572; then locked across a drag burst in 2fee86e) and Aaron
+    // confirmed the jump survived both. Root cause found afterwards, and
+    // it isn't in anything this file controls: xterm.js upstream issue
+    // https://github.com/xtermjs/xterm.js/issues/6172 — the internal
+    // Viewport's scrollbar-sync code updates the scrollbar's *extent* on
+    // resize but compares its *position* against a stale cached value from
+    // before the resize, so after two resizes to different widths (exactly
+    // what a drag produces) the viewport can desync from the buffer by
+    // hundreds of lines, in practice landing near the start of scrollback.
+    // `buffer.active.viewportY`/`baseY` (used above) stay internally
+    // correct throughout — this is why a headless xterm reproduction
+    // (which has no on-screen scrollbar/Viewport to desync, only the raw
+    // buffer) couldn't reproduce it, and why both scroll-position-based
+    // fixes above were chasing the wrong layer. No merged upstream fix as
+    // of 2026-10-10. Workaround: the issue itself notes the desynced
+    // scrollbar resyncs correctly on a real (non-resize) scroll event —
+    // force exactly that after every fit() with a one-line nudge, instead
+    // of only calling scrollToBottom() directly.
     const fitPreservingScroll = () => {
-      if (burstStickToBottom === null) {
-        burstStickToBottom = term.buffer.active.viewportY >= term.buffer.active.baseY;
-      }
+      const wasAtBottom = term.buffer.active.viewportY >= term.buffer.active.baseY;
       fitAddon.fit();
-      if (burstStickToBottom) term.scrollToBottom();
-      if (burstTimer) clearTimeout(burstTimer);
-      burstTimer = setTimeout(() => {
-        burstStickToBottom = null;
-      }, 150);
+      if (wasAtBottom) {
+        term.scrollLines(1);
+        term.scrollToBottom();
+      }
+    };
+    let resizeDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+    const debouncedFit = () => {
+      if (resizeDebounceTimer) clearTimeout(resizeDebounceTimer);
+      resizeDebounceTimer = setTimeout(() => {
+        resizeDebounceTimer = null;
+        safeFit();
+      }, 120);
     };
     const safeFit = () => {
       try {
@@ -356,21 +363,21 @@ export function TerminalPanel({
     // delayed fit removes the "cursor row clipped until you rotate" bug.
     const lateFit = setTimeout(safeFit, 300);
 
-    const resizeObserver = new ResizeObserver(safeFit);
+    const resizeObserver = new ResizeObserver(debouncedFit);
     resizeObserver.observe(container);
     // Covers iOS keyboard show/hide: the container's box size changes via
     // the --app-vh cascade (see useDynamicViewportHeight), which normally
     // reaches this ResizeObserver too, but re-fitting directly off
     // visualViewport as well costs nothing and removes that assumption.
-    window.visualViewport?.addEventListener("resize", safeFit);
+    window.visualViewport?.addEventListener("resize", debouncedFit);
 
     return () => {
       cancelAnimationFrame(raf);
       clearTimeout(lateFit);
-      if (burstTimer) clearTimeout(burstTimer);
+      if (resizeDebounceTimer) clearTimeout(resizeDebounceTimer);
       oscClipboardHandler.dispose();
       resizeObserver.disconnect();
-      window.visualViewport?.removeEventListener("resize", safeFit);
+      window.visualViewport?.removeEventListener("resize", debouncedFit);
       container.removeEventListener("copy", onCopy);
       container.removeEventListener("paste", onPaste);
       container.removeEventListener("contextmenu", onContextMenu);
