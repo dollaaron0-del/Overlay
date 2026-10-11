@@ -376,6 +376,31 @@ export function TerminalPanel({
     // visualViewport as well costs nothing and removes that assumption.
     window.visualViewport?.addEventListener("resize", debouncedFit);
 
+    // A third, distinct xterm viewport bug from the same family (Aaron,
+    // 2026-10-11 night: jump came back even after a hard reload, "hat länger
+    // funktioniert aber jetzt wieder nicht mehr") —
+    // https://github.com/xtermjs/xterm.js/issues/6117, filed against a
+    // Claude Code session specifically: a resize that lands while xterm's
+    // renderer is paused (its IntersectionObserver saw the terminal as not
+    // visible — backgrounding the browser tab is the ordinary way that
+    // happens over a long session) computes the Viewport's scroll *range*
+    // from the old, pre-resize render dimensions. In the alternate screen
+    // buffer — which is exactly what the Claude CLI's own TUI uses — nothing
+    // ever naturally re-syncs that afterwards: the normal buffer gets a
+    // re-sync for free from the next line of output (onScroll), but a
+    // full-screen program in the alt buffer repaints in place and never
+    // scrolls. The wrong range then sticks permanently, which reads to a
+    // user as the terminal jumping/scrolling on its own even with no resize
+    // or output happening right at that moment. Verified in isolation
+    // (2026-10-11) that re-running fit() + resyncViewport() strictly *after*
+    // the tab is visible again clears it — document.visibilitychange is
+    // exactly that "after" signal.
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") debouncedFit();
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("focus", debouncedFit);
+
     return () => {
       cancelAnimationFrame(raf);
       clearTimeout(lateFit);
@@ -383,6 +408,8 @@ export function TerminalPanel({
       oscClipboardHandler.dispose();
       resizeObserver.disconnect();
       window.visualViewport?.removeEventListener("resize", debouncedFit);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("focus", debouncedFit);
       container.removeEventListener("copy", onCopy);
       container.removeEventListener("paste", onPaste);
       container.removeEventListener("contextmenu", onContextMenu);
