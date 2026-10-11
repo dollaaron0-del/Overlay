@@ -4,6 +4,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import "@xterm/xterm/css/xterm.css";
 import { useTerminalSocket } from "./useTerminalSocket";
+import { resyncViewport } from "./resyncViewport";
 
 // xterm renders into its own <canvas>, so it can't pick up the app's CSS
 // custom properties the way the rest of the UI does — the palette has to be
@@ -117,18 +118,22 @@ export function TerminalPanel({
     // correct throughout — this is why a headless xterm reproduction
     // (which has no on-screen scrollbar/Viewport to desync, only the raw
     // buffer) couldn't reproduce it, and why both scroll-position-based
-    // fixes above were chasing the wrong layer. No merged upstream fix as
-    // of 2026-10-10. Workaround: the issue itself notes the desynced
-    // scrollbar resyncs correctly on a real (non-resize) scroll event —
-    // force exactly that after every fit() with a one-line nudge, instead
-    // of only calling scrollToBottom() directly.
+    // fixes above were chasing the wrong layer. A third attempt
+    // (commit 24f89af) forced a real scroll event — scrollLines(1) then
+    // scrollToBottom() — but only when the user was already at the live
+    // bottom, which is exactly why it only held up "ein paar Mal" (Aaron,
+    // 2026-10-11 evening): someone scrolled into history during a resize
+    // got the latent desync for free, surfacing later on their own next
+    // scroll. scrollToBottom()/scrollLines() are public API and, per the
+    // upstream writeup, never touch the private Viewport._latestYDisp that
+    // actually causes the jump — only a real DOM scroll event or the
+    // private Viewport.scrollToLine(line, true) do. resyncViewport() reaches
+    // into that private method directly (see its own doc comment) and runs
+    // unconditionally, so it fixes the desync for both the at-bottom and the
+    // scrolled-into-history case without visibly moving either one.
     const fitPreservingScroll = () => {
-      const wasAtBottom = term.buffer.active.viewportY >= term.buffer.active.baseY;
       fitAddon.fit();
-      if (wasAtBottom) {
-        term.scrollLines(1);
-        term.scrollToBottom();
-      }
+      resyncViewport(term);
     };
     let resizeDebounceTimer: ReturnType<typeof setTimeout> | null = null;
     const debouncedFit = () => {

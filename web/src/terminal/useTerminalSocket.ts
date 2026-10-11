@@ -3,6 +3,7 @@ import type { MutableRefObject } from "react";
 import type { Terminal } from "@xterm/xterm";
 import type { PtyClientMessage, PtyServerMessage } from "@overlay/shared";
 import { ReconnectingSocket, wsUrl } from "../api/ws";
+import { resyncViewport } from "./resyncViewport";
 
 export type ConnectionStatus = "connecting" | "connected" | "reconnecting";
 
@@ -23,15 +24,17 @@ const PTY_IDLE_TIMEOUT_MS = 45_000;
 // geben" (new output arriving), hours after the resize fix had already been
 // confirmed fixed for dragging — a different trigger for the same
 // underlying bug. `write()`'s callback fires once the chunk is fully parsed,
-// so the pre/post buffer check brackets the actual mutation instead of
-// racing it.
+// so the resync below runs against the fully-updated buffer instead of
+// racing the chunk still being parsed.
+//
+// First version of this (commit 91d7d46) only resynced when the user was
+// already at the live bottom, same gap as the first resize fix: it held up
+// "ein paar Mal" (Aaron) and then the jump came back the moment a resize or
+// a chunk of output landed while someone was scrolled into history instead.
+// resyncViewport() runs unconditionally and reaches the private xterm
+// internals that actually clear the desync — see its own doc comment.
 function writeFollowingScroll(terminal: Terminal, chunk: string) {
-  const wasAtBottom = terminal.buffer.active.viewportY >= terminal.buffer.active.baseY;
-  terminal.write(chunk, () => {
-    if (!wasAtBottom) return;
-    terminal.scrollLines(1);
-    terminal.scrollToBottom();
-  });
+  terminal.write(chunk, () => resyncViewport(terminal));
 }
 
 /**
