@@ -11,6 +11,7 @@ import { startNetworkThroughputSampler } from "./network-throughput.js";
 import { runInterruptedDispatchResumeTick } from "./emmy/emmy-scheduler.js";
 import { publishEmmyChats } from "./emmy/emmy-bus.js";
 import { listChats } from "./emmy/emmy-store.js";
+import { restorePendingResumeCheckOnStartup } from "./emmy/claude-limit-state.js";
 
 // Defense in depth: Express 4 does not catch a rejected promise thrown by an
 // async route handler on its own — without this, one unexpected rejection
@@ -78,6 +79,12 @@ server.listen(config.PORT, config.BIND_ADDRESS, () => {
       }
     })
     .catch((err) => console.error(`[emmy-scheduler] startup dispatch-resume failed: ${(err as Error).message}`));
+  // Re-arms the precise Claude-limit resume check (an in-memory setTimeout,
+  // lost on every restart) if the persisted state is still limited — see
+  // restorePendingResumeCheckOnStartup's own doc comment.
+  void restorePendingResumeCheckOnStartup().catch((err) =>
+    console.error(`[claude-limit-state] startup resume-check restore failed: ${(err as Error).message}`),
+  );
 });
 
 function shutdown(): void {

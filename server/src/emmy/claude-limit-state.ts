@@ -36,6 +36,47 @@ export interface ClaudeLimitState {
 const CLEAR: ClaudeLimitState = { limited: false, since: null, resetHint: null, expiresAt: null };
 let state: ClaudeLimitState = { ...CLEAR };
 
+/**
+ * Aaron, 2026-10-12: "Wäre es nicht sinnvoller nicht jede 15min zu checken
+ * sondern nur bei der angegebenen Uhrzeit von Claude?" — the 15min systemd
+ * timer (runClaudeLimitResumeTick, unchanged, stays as the backstop for when
+ * a reset-hint estimate is wrong) is a cheap no-op until expiresAt anyway,
+ * but it still means up to ~15min of extra waiting after a correct estimate
+ * before Aaron actually gets his answer. This schedules one additional,
+ * precise in-process attempt for the exact moment the current state expects
+ * Claude back, dynamically importing emmy-scheduler.js to avoid a circular
+ * import (that module imports getClaudeLimit from this one already).
+ *
+ * Deliberately NOT a replacement for the 15min poll: expiryFromHint's own
+ * doc comment already documents reset-time estimates being wrong in
+ * practice (07.10., Abo 1 still refused for several minutes past a reported
+ * reset) — if this fires and Claude is still actually limited, the normal
+ * poll remains the fallback that eventually gets there regardless.
+ */
+let pendingPreciseCheck: ReturnType<typeof setTimeout> | null = null;
+const MAX_SETTIMEOUT_DELAY_MS = 24 * 3_600_000; // Node's setTimeout is unreliable well past this; MAX_TTL_MS (8h) never gets close, just a sanity cap.
+
+function schedulePreciseResumeCheck(expiresAtMs: number): void {
+  if (pendingPreciseCheck) clearTimeout(pendingPreciseCheck);
+  const delayMs = Math.min(Math.max(0, expiresAtMs - Date.now()) + 2_000, MAX_SETTIMEOUT_DELAY_MS);
+  pendingPreciseCheck = setTimeout(() => {
+    pendingPreciseCheck = null;
+    void import("./emmy-scheduler.js")
+      .then(({ runClaudeLimitResumeTick }) => runClaudeLimitResumeTick())
+      .catch((err) => console.error(`[claude-limit-state] precise resume check failed: ${(err as Error).message}`));
+  }, delayMs);
+}
+
+/**
+ * Re-establishes the precise check after a restart (an in-memory setTimeout
+ * does not survive one) — same "state lives on disk, re-armed on startup"
+ * shape as runInterruptedDispatchResumeTick. Call once from index.ts.
+ */
+export async function restorePendingResumeCheckOnStartup(): Promise<void> {
+  const current = await getClaudeLimit();
+  if (current.limited && current.expiresAt) schedulePreciseResumeCheck(Date.parse(current.expiresAt));
+}
+
 // chatId -> model id the dispatch asked the gateway for (in-memory: only turns
 // this process started are ever correlated, same as emmy-activity.ts).
 const asked = new Map<string, string | undefined>();
@@ -148,13 +189,15 @@ export async function noteAnsweredModel(
 
   if (askedClaude && !gotClaude) {
     const now = new Date();
+    const expiresAtMs = expiryFromHint(resetHint ?? state.resetHint ?? undefined);
     state = {
       limited: true,
       since: state.limited && state.since ? state.since : now.toISOString(),
       resetHint: resetHint ?? state.resetHint,
-      expiresAt: new Date(expiryFromHint(resetHint ?? state.resetHint ?? undefined)).toISOString(),
+      expiresAt: new Date(expiresAtMs).toISOString(),
     };
     await persist();
+    schedulePreciseResumeCheck(expiresAtMs);
     return;
   }
 
@@ -197,6 +240,7 @@ export async function markBothClaudeAbosLimited(resetHint: string | null, expire
     expiresAt: new Date(expiresAtMs).toISOString(),
   };
   await persist();
+  schedulePreciseResumeCheck(expiresAtMs);
 }
 
 /** A Claude subscription just answered — whatever limit was recorded is over. */
@@ -205,4 +249,8 @@ export async function clearClaudeLimit(): Promise<void> {
   if (!state.limited) return;
   state = { ...CLEAR };
   await persist();
+  if (pendingPreciseCheck) {
+    clearTimeout(pendingPreciseCheck);
+    pendingPreciseCheck = null;
+  }
 }
