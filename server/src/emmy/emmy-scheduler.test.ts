@@ -18,7 +18,6 @@ let originalCwd: string;
 let store: typeof import("./emmy-store.js");
 let scheduler: typeof import("./emmy-scheduler.js");
 let auditLog: typeof import("../audit/audit-log.js");
-let limitState: typeof import("./claude-limit-state.js");
 let mockServer: http.Server;
 let receivedSessionKeys: string[];
 let receivedMessagesByChatId: Record<string, string>;
@@ -235,16 +234,6 @@ before(async () => {
       status: "in_progress",
       dispatchInFlightSince: iso(-5 * MINUTE_MS),
     }),
-
-    // --- resumeChatNow (the "Jetzt nochmal versuchen" button) fixtures ---
-    // NOT pre-paused here, unlike paused-instant-task above: every chat with
-    // claudeLimitPausedAt set gets swept up by *any* runClaudeLimitResumeTick
-    // call, including the unrelated one in an earlier test in this same
-    // file — pre-pausing this fixture would have it resumed (and the pause
-    // cleared) before the manual-resume tests below ever got to it. Each
-    // test pauses it itself, right before using it.
-    chat({ id: "manual-resume-task", category: "instant", intervalHours: undefined, status: "in_progress" }),
-    chat({ id: "manual-resume-none-paused", category: "instant", intervalHours: undefined }),
   ];
 
   const messages = [
@@ -253,7 +242,6 @@ before(async () => {
     { id: "m3", chatId: "paused-instant-task", role: "me" as const, text: "Prüf bitte die Fristen.", at: iso(-20 * MINUTE_MS) },
     { id: "m4", chatId: "interrupted-task", role: "me" as const, text: "Wie ist der Stand beim Rechnungsprogramm?", at: iso(-5 * MINUTE_MS) },
     { id: "m5", chatId: "interrupted-still-working", role: "me" as const, text: "Noch da?", at: iso(-5 * MINUTE_MS) },
-    { id: "m6", chatId: "manual-resume-task", role: "me" as const, text: "Was ist mit Punkt 3?", at: iso(-3 * MINUTE_MS) },
   ];
 
   await fs.mkdir(path.join(tmpCwd, "data"), { recursive: true });
@@ -266,7 +254,6 @@ before(async () => {
   store = await import("./emmy-store.js");
   scheduler = await import("./emmy-scheduler.js");
   auditLog = await import("../audit/audit-log.js");
-  limitState = await import("./claude-limit-state.js");
 });
 
 after(async () => {
@@ -506,67 +493,3 @@ test("a second tick with nothing left in-flight resumes nothing", async () => {
   assert.equal(result.resumed.length, 0);
 });
 
-// --- resumeChatNow ("Jetzt nochmal versuchen") ---
-
-test("resumeChatNow sends a paused task chat immediately and clears the pause, ignoring the global claude-limit flag", async () => {
-  // claudeLimitResume's own global getClaudeLimit() gate deliberately does not
-  // apply here — a human pressing the button wants a real, current attempt
-  // regardless of that cached flag (see resumeOneClaudeLimitedChat's doc
-  // comment); simulate the flag still reading "limited" to prove the button
-  // doesn't just silently defer to it.
-  await limitState.markBothClaudeAbosLimited(null, Date.now() + HOUR_MS);
-  // Comfortably before the "m6" fixture message's own timestamp (computed
-  // once, back in before(), at suite start) rather than right up against
-  // it — this test runs some time after that, so "now minus a few minutes"
-  // could otherwise land *after* a message timestamp that looked identical
-  // on paper, and the pending-messages filter below is an inclusive ">=".
-  const pendingFrom = new Date(Date.now() - 30 * MINUTE_MS).toISOString();
-  await store.updateChat("manual-resume-task", {
-    claudeLimitPausedAt: pendingFrom,
-    claudeLimitPendingFrom: pendingFrom,
-  });
-  try {
-    const result = await scheduler.resumeChatNow("manual-resume-task");
-    assert.equal(result.ok, true);
-    assert.match(receivedMessagesByChatId["manual-resume-task"] ?? "", /Was ist mit Punkt 3/);
-    const chat = (await store.listChats()).find((c) => c.id === "manual-resume-task");
-    assert.equal(chat?.claudeLimitPausedAt ?? null, null);
-    assert.equal(chat?.claudeLimitPendingFrom ?? null, null);
-  } finally {
-    await limitState.clearClaudeLimit();
-  }
-});
-
-test("resumeChatNow on a chat with nothing paused says so instead of silently no-op'ing", async () => {
-  const result = await scheduler.resumeChatNow("manual-resume-none-paused");
-  assert.equal(result.ok, false);
-  assert.match(result.reason ?? "", /nichts pausiert/);
-});
-
-test("resumeChatNow on an unknown chat id reports not found", async () => {
-  const result = await scheduler.resumeChatNow("does-not-exist");
-  assert.equal(result.ok, false);
-  assert.match(result.reason ?? "", /nicht gefunden/);
-});
-
-test("resumeChatNow refuses to double-fire while a turn for the chat is already running", async () => {
-  const activity = await import("./emmy-activity.js");
-  // Re-pause the same chat id fresh, independent of the success test above.
-  await store.updateChat("manual-resume-task", {
-    claudeLimitPausedAt: new Date().toISOString(),
-    claudeLimitPendingFrom: new Date().toISOString(),
-  });
-  activity.markWorking("manual-resume-task");
-  try {
-    const result = await scheduler.resumeChatNow("manual-resume-task");
-    assert.equal(result.ok, false);
-    assert.match(result.reason ?? "", /bereits unterwegs/);
-    // Still paused -- refusing to double-fire must not clear the marker a
-    // genuinely running turn still needs.
-    const chat = (await store.listChats()).find((c) => c.id === "manual-resume-task");
-    assert.ok(chat?.claudeLimitPausedAt);
-  } finally {
-    activity.markIdle("manual-resume-task");
-    await store.updateChat("manual-resume-task", { claudeLimitPausedAt: null, claudeLimitPendingFrom: null });
-  }
-});

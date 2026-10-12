@@ -558,8 +558,6 @@ export function EmmyChatApp({ onOpenProject }: { onOpenProject?: (projectId: str
   const [pending, setPending] = useState<PendingAttachment[]>([]);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // Chat ids currently mid-"Jetzt nochmal versuchen" click (EmmyMessage.offersResume).
-  const [resumingChatIds, setResumingChatIds] = useState<Set<string>>(new Set());
   const [newTaskTitle, setNewTaskTitle] = useState("");
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [archive, setArchive] = useState<EmmyArchiveSummary[]>([]);
@@ -841,25 +839,6 @@ export function EmmyChatApp({ onOpenProject }: { onOpenProject?: (projectId: str
     }
   };
 
-  // "Jetzt nochmal versuchen" on a pause note (EmmyMessage.offersResume) —
-  // per-chat loading flag so the button can show it's working instead of
-  // looking like a dead click while the request is in flight.
-  const triggerResumeNow = async (chatId: string) => {
-    setResumingChatIds((prev) => new Set(prev).add(chatId));
-    try {
-      await api.post(`/api/emmy/chats/${chatId}/resume-now`, {});
-    } catch {
-      // Best effort: still paused either way, and the ~15min scheduler tick
-      // picks it up regardless of whether this particular click succeeded.
-    } finally {
-      setResumingChatIds((prev) => {
-        const next = new Set(prev);
-        next.delete(chatId);
-        return next;
-      });
-    }
-  };
-
   const createTask = async () => {
     const title = newTaskTitle.trim();
     setNewTaskTitle("");
@@ -1055,8 +1034,6 @@ export function EmmyChatApp({ onOpenProject }: { onOpenProject?: (projectId: str
                   onOpenTopicWindow={() => openTopicWindow(topicTitleFrom(m.text), m.text)}
                   onRunInTerminal={runInTerminal}
                   onPickOption={(text) => sendOptionPick(m.chatId, text)}
-                  onResumeNow={() => triggerResumeNow(m.chatId)}
-                  resuming={resumingChatIds.has(m.chatId)}
                 />
               ))}
               {centerActivity && <ActivityBubble activity={centerActivity} now={now} />}
@@ -1272,8 +1249,6 @@ export function EmmyChatApp({ onOpenProject }: { onOpenProject?: (projectId: str
                   onOpenTopicWindow={() => openTopicWindow(topicTitleFrom(m.text), m.text)}
                   onRunInTerminal={runInTerminal}
                   onPickOption={(text) => sendOptionPick(m.chatId, text)}
-                  onResumeNow={() => triggerResumeNow(m.chatId)}
-                  resuming={resumingChatIds.has(m.chatId)}
                 />
               ))}
               {activeActivity && <ActivityBubble activity={activeActivity} now={now} />}
@@ -1848,8 +1823,6 @@ function MessageBubble({
   onOpenTopicWindow,
   onRunInTerminal,
   onPickOption,
-  onResumeNow,
-  resuming,
 }: {
   message: EmmyMessage;
   onOpenDocument: () => void;
@@ -1859,10 +1832,6 @@ function MessageBubble({
   onRunInTerminal?: (command: string) => void;
   /** Clicking an option chip (EmmyMessage.options) — sends its exact text as Aaron's next message. */
   onPickOption?: (text: string) => void;
-  /** "Jetzt nochmal versuchen" on a pause note (EmmyMessage.offersResume). */
-  onResumeNow?: () => void;
-  /** Disables the resume button and shows it's working while that click is in flight. */
-  resuming?: boolean;
 }) {
   const needsClarification = message.role === "emmy" && message.needsClarification === true;
   // Emmy-Antworten werden IMMER vollständig inline gerendert. Die alte
@@ -1949,19 +1918,6 @@ function MessageBubble({
             </button>
           )}
         </div>
-      )}
-      {message.offersResume && onResumeNow && (
-        <button
-          type="button"
-          className="emmy2-resume-now"
-          disabled={resuming}
-          onClick={(e) => {
-            e.stopPropagation();
-            onResumeNow();
-          }}
-        >
-          {resuming ? "Wird gesendet…" : "Jetzt nochmal versuchen"}
-        </button>
       )}
       <div className="emmy2-bubble-footer">
         <span className="emmy2-bubble-time">{formatTimestamp(message.at)}</span>

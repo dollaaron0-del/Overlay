@@ -1,6 +1,6 @@
 import { config } from "../config.js";
 import type { EmmyChat, EmmyMessage } from "@overlay/shared";
-import { appendMessage, appendPauseNoteWithResumeOffer, listChats, listMessages, updateChat } from "./emmy-store.js";
+import { appendMessage, listChats, listMessages, updateChat } from "./emmy-store.js";
 import { buildEmmyTurnMessage, buildEmmyChatCompletionsMessage, sessionKeyFor, turnModelFor } from "./emmy-turn-message.js";
 import { sendEmmyHookTurnWithFallback } from "../openclaw/openclaw-webhook.js";
 import { publishEmmyMessage } from "./emmy-bus.js";
@@ -164,8 +164,9 @@ export async function runRecurringTasksTick(): Promise<{ triggered: string[]; fa
  * for two call sites each).
  */
 async function pauseForClaudeLimit(chatId: string): Promise<void> {
-  const note = await appendPauseNoteWithResumeOffer(
+  const note = await appendMessage(
     chatId,
+    "emmy",
     "Beide Claude-Kontingente sind gerade aufgebraucht. Ich pausiere diese Recherche, statt sie mit einem schwächeren Modell zu Ende zu bringen — sobald wieder Kapazität da ist, mache ich automatisch weiter (Prüfung alle ~15 Minuten).",
   );
   publishEmmyMessage(note);
@@ -464,16 +465,15 @@ async function resendPausedTaskChat(
 }
 
 /**
- * One chat's half of runClaudeLimitResumeTick's loop, pulled out so the
- * "Jetzt nochmal versuchen" button (emmy.routes.ts's POST
- * /:id/resume-now, Aaron 2026-10-12) can resume exactly one chat on demand
- * without waiting for — or being blocked by — the tick's own
- * getClaudeLimit() gate below. That gate exists to save the tick a wasted
- * round-trip on every ~15min pass while the limit is still obviously up;
- * a human pressing a button already knows that and wants a real, current
- * attempt regardless, which is also the one honest way to recover from the
- * cached claude-limit flag itself being stale (the 2026-10-07 "resets 9am"
- * misread is exactly this: the tick would have sat out another 8 hours).
+ * One chat's half of runClaudeLimitResumeTick's loop. Used to also back a
+ * manual "Jetzt nochmal versuchen" button (resumeChatNow, POST
+ * /:id/resume-now) that bypassed the tick's own getClaudeLimit() gate for
+ * an immediate on-demand attempt — removed again the same day (Aaron,
+ * 2026-10-12) once claude-limit-state.ts's schedulePreciseResumeCheck made
+ * that gate itself precise (armed for the exact moment Claude's own
+ * reset-time estimate expects capacity back, not just the next ~15min
+ * poll), leaving no real gap the button covered that this function's
+ * normal tick caller doesn't already close on its own.
  */
 async function resumeOneClaudeLimitedChat(chat: EmmyChat): Promise<boolean> {
   if (isWorking(chat.id)) return false;
@@ -528,29 +528,6 @@ export async function runClaudeLimitResumeTick(): Promise<{ resumed: string[]; s
   }
 
   return { resumed, stillLimited: false };
-}
-
-/**
- * Manual, immediate resume for exactly one chat — the "Jetzt nochmal
- * versuchen" button on a pause note (see EmmyMessage.offersResume's doc
- * comment). Returns a short, Aaron-facing reason when there is nothing to
- * do, so the route can respond usefully instead of silently no-op'ing.
- */
-export async function resumeChatNow(chatId: string): Promise<{ ok: boolean; reason?: string }> {
-  const chat = (await listChats()).find((c) => c.id === chatId);
-  if (!chat) return { ok: false, reason: "Chat nicht gefunden." };
-  if (!chat.claudeLimitPausedAt) return { ok: false, reason: "Hier ist gerade nichts pausiert." };
-  if (isWorking(chat.id)) return { ok: false, reason: "Läuft schon — ein Versuch ist bereits unterwegs." };
-  try {
-    const resumed = await resumeOneClaudeLimitedChat(chat);
-    if (resumed) {
-      await appendAuditEntry({ type: "claude_limit_resumed", actor: "manual-button", detail: `chat=${chatId}` });
-    }
-    return { ok: resumed, reason: resumed ? undefined : "Konnte gerade nicht gestartet werden." };
-  } catch (err) {
-    console.error(`[emmy-scheduler] manual resume for chat ${chatId} failed: ${(err as Error).message}`);
-    return { ok: false, reason: (err as Error).message };
-  }
 }
 
 /**

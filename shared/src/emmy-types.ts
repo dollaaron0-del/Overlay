@@ -89,21 +89,6 @@ export interface EmmyMessage {
    * diese in deiner Nachricht anklicken."
    */
   options?: string[];
-  /**
-   * Set on the one message that told Aaron both Claude subscriptions (or a
-   * single interrupted dispatch) were paused — see bothLimitedNote in
-   * general-chat-turn.ts and the dispatchInFlightSince resume path. Renders
-   * a "Jetzt nochmal versuchen" button that POSTs
-   * /api/emmy/chats/:id/resume-now instead of waiting for the next ~15min
-   * scheduler tick. Aaron, 2026-10-12: "wenn du ans Limit kommst ein Button
-   * der dazu führt das du an dem Punkt weiter machst, bei dem du
-   * aufgehört hast." Cleared implicitly once the pause itself clears — the
-   * button is only ever meaningful on the single most recent pause note, so
-   * the frontend only needs to honour it on a message where the chat's own
-   * claudeLimitPausedAt/dispatchInFlightSince is still set, not track a
-   * separate "already resumed" state here.
-   */
-  offersResume?: boolean;
 }
 
 export interface EmmyChat {

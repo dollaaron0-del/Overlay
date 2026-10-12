@@ -1971,29 +1971,6 @@ button.active {
   filter: brightness(1.1);
 }
 
-/* "Jetzt nochmal versuchen" on a pause note (EmmyMessage.offersResume). */
-.emmy2-resume-now {
-  display: block;
-  margin-top: var(--space-2);
-  padding: var(--space-1) var(--space-3);
-  border-radius: var(--radius-md);
-  border: 1px solid var(--c-accent);
-  background: var(--c-accent);
-  color: var(--c-on-solid);
-  font-weight: 600;
-  font-size: var(--fs-sm);
-  cursor: pointer;
-}
-
-.emmy2-resume-now:hover:not(:disabled) {
-  filter: brightness(1.1);
-}
-
-.emmy2-resume-now:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-
 .emmy2-clarify-badge {
   display: inline-block;
   font-size: var(--fs-xs);
