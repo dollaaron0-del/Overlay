@@ -1880,6 +1880,14 @@ function MessageBubble({
   // schon beim bloßen Drüberfahren mit der Maus "ausfuhr" (Aaron 11.10.).
   // Jetzt ein expliziter Klick-Toggle statt eines reinen CSS-Hover-Effekts.
   const [showFooter, setShowFooter] = useState(false);
+  // Mehrfachauswahl statt Sofort-Senden pro Klick (Aaron, 2026-10-12): ein
+  // Klick auf einen Options-Chip markiert ihn nur, erst "Abschicken" sendet
+  // die ganze Auswahl als eine Nachricht — so lassen sich mehrere der
+  // angebotenen Punkte zusammen auswählen statt nur einen pro Antwort.
+  const [selectedOptions, setSelectedOptions] = useState<string[]>([]);
+  const toggleOption = (option: string) => {
+    setSelectedOptions((prev) => (prev.includes(option) ? prev.filter((o) => o !== option) : [...prev, option]));
+  };
   return (
     <div
       className={`emmy2-bubble emmy2-bubble-${message.role}${showFooter ? " emmy2-bubble-footer-open" : ""}`}
@@ -1909,19 +1917,37 @@ function MessageBubble({
       })}
       {message.options && message.options.length > 0 && onPickOption && (
         <div className="emmy2-option-chips">
-          {message.options.map((option) => (
+          {message.options.map((option) => {
+            const selected = selectedOptions.includes(option);
+            return (
+              <button
+                key={option}
+                type="button"
+                aria-pressed={selected}
+                className={`emmy2-option-chip${selected ? " emmy2-option-chip-selected" : ""}`}
+                onClick={(e) => {
+                  e.stopPropagation(); // don't also toggle the footer (outer div's onClick)
+                  toggleOption(option);
+                }}
+              >
+                <span className="emmy2-option-chip-check" aria-hidden="true" />
+                {option}
+              </button>
+            );
+          })}
+          {selectedOptions.length > 0 && (
             <button
-              key={option}
               type="button"
-              className="emmy2-option-chip"
+              className="emmy2-option-submit"
               onClick={(e) => {
-                e.stopPropagation(); // don't also toggle the footer (outer div's onClick)
-                onPickOption(option);
+                e.stopPropagation();
+                onPickOption(selectedOptions.join("\n"));
+                setSelectedOptions([]);
               }}
             >
-              {option}
+              Abschicken ({selectedOptions.length})
             </button>
-          ))}
+          )}
         </div>
       )}
       {message.offersResume && onResumeNow && (

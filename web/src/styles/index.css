@@ -1900,26 +1900,75 @@ button.active {
   color: var(--c-text-3);
 }
 
-/* Clickable choice chips (EmmyMessage.options) — tap instead of type. */
+/* Clickable choice chips (EmmyMessage.options) — tap instead of type.
+   Stacked, not a wrapping row (Aaron, 2026-10-12): a click only toggles an
+   option's selected state now, it doesn't send immediately, so several of
+   the offered points can be picked together before one explicit
+   "Abschicken" sends them all as one message — see MessageBubble's
+   selectedOptions state and emmy2-option-submit below. */
 .emmy2-option-chips {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
   gap: var(--space-2);
   margin-top: var(--space-2);
+  align-items: stretch;
 }
 
 .emmy2-option-chip {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
   font-size: var(--fs-sm);
-  padding: var(--space-1) var(--space-3);
-  border-radius: 999px;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
   border: 1px solid var(--c-accent);
   background: transparent;
   color: var(--c-text);
   cursor: pointer;
+  text-align: left;
 }
 
 .emmy2-option-chip:hover {
   background: var(--c-accent-bg);
+}
+
+/* Empty box that fills in once selected — same idea as a checkbox, drawn by
+   hand so it matches the chip's own border/accent colors instead of the
+   platform's native checkbox styling. */
+.emmy2-option-chip-check {
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--c-accent);
+  background: transparent;
+}
+
+.emmy2-option-chip-selected {
+  background: var(--c-accent-bg);
+  border-color: var(--c-accent);
+  font-weight: 600;
+}
+
+.emmy2-option-chip-selected .emmy2-option-chip-check {
+  background: var(--c-accent);
+}
+
+.emmy2-option-submit {
+  align-self: flex-start;
+  margin-top: var(--space-1);
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--c-accent);
+  background: var(--c-accent);
+  color: var(--c-on-solid);
+  font-weight: 600;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.emmy2-option-submit:hover {
+  filter: brightness(1.1);
 }
 
 /* "Jetzt nochmal versuchen" on a pause note (EmmyMessage.offersResume). */
