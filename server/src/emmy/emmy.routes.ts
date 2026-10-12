@@ -11,6 +11,7 @@ import {
   deleteChat,
   listMessages,
   appendMessage,
+  appendPauseNoteWithResumeOffer,
   listArchive,
   getArchiveEntry,
   listArchivedMessages,
@@ -45,6 +46,7 @@ import { resolveChatRouting, type ResolvedChatRouting } from "./model-routing.js
 import { getClaudeLimit, noteTurnDispatched, noteAnsweredModel } from "./claude-limit-state.js";
 import { resetGeneralChat } from "./emmy-conversation-reset.js";
 import { getTasksPanel } from "./tasks-panel.js";
+import { resumeChatNow } from "./emmy-scheduler.js";
 
 // CRUD + reads (normal JSON body limit, mounted under protectedApi).
 export const emmyRouter = Router();
@@ -248,6 +250,19 @@ emmyRouter.delete("/chats/:id", async (req, res) => {
   markIdle(req.params.id);
   await broadcastChats();
   res.json({ ok: true, archived: true, cleared: req.params.id === GENERAL_CHAT_ID });
+});
+
+/**
+ * "Jetzt nochmal versuchen" — the button on a pause note (see
+ * EmmyMessage.offersResume's doc comment). Immediate, on-demand version of
+ * what the ~15min scheduler tick would eventually do on its own; broadcasts
+ * the chat afterwards since resumeChatNow clears claudeLimitPausedAt on
+ * success, which is what makes the button disappear again client-side.
+ */
+emmyRouter.post("/chats/:id/resume-now", async (req, res) => {
+  const result = await resumeChatNow(req.params.id);
+  if (result.ok) await broadcastChats();
+  res.json(result);
 });
 
 // ---- archive ----------------------------------------------------------------
@@ -591,9 +606,8 @@ emmySendRouter.post("/:id/messages", async (req, res) => {
   // phase follow-up is a live conversation Aaron is waiting on right now, not
   // a multi-hour deliverable, so it keeps the existing plan-only/degrade path.
   if (category === "research" && chat.researchPhase !== "discussion" && !chat.claudeLimitPausedAt && (await getClaudeLimit()).limited) {
-    const pauseNote = await appendMessage(
+    const pauseNote = await appendPauseNoteWithResumeOffer(
       chat.id,
-      "emmy",
       "Beide Claude-Kontingente sind gerade aufgebraucht. Ich pausiere diese Recherche, statt sie mit einem schwächeren Modell zu Ende zu bringen — sobald wieder Kapazität da ist, mache ich automatisch weiter (Prüfung alle ~15 Minuten).",
     );
     publishEmmyMessage(pauseNote);
@@ -633,9 +647,8 @@ emmySendRouter.post("/:id/messages", async (req, res) => {
   if (isPausableTaskChat && (chat.claudeLimitPausedAt || (await getClaudeLimit()).limited)) {
     if ((await getClaudeLimit()).limited) {
       if (!chat.claudeLimitPausedAt) {
-        const pauseNote = await appendMessage(
+        const pauseNote = await appendPauseNoteWithResumeOffer(
           chat.id,
-          "emmy",
           "Beide Claude-Abos sind gerade am Limit. Ich weiche nicht auf ein schwächeres Modell aus, sondern schicke deine Nachricht automatisch los, sobald ein Abo wieder frei ist (Prüfung alle ~15 Minuten).",
         );
         publishEmmyMessage(pauseNote);
@@ -815,7 +828,7 @@ emmySendRouter.post("/:id/messages", async (req, res) => {
             claudeLimitPausedAt: new Date().toISOString(),
             claudeLimitPendingFrom: pendingEarlier[0]?.at ?? message.at,
           });
-          const note = await appendMessage(chat.id, "emmy", bothLimitedNote(err));
+          const note = await appendPauseNoteWithResumeOffer(chat.id, bothLimitedNote(err));
           publishEmmyMessage(note);
           markIdle(chat.id);
           await broadcastChats();

@@ -110,6 +110,10 @@ export function buildEmmyChatCompletionsMessage(
       `Hast du selbst eine Datei erzeugt, die Aaron hier als echten Chat-Anhang sehen soll (z. B. ein Bild über dein Bild-Tool): kopiere sie zusätzlich nach /opt/overlay/data/emmy-uploads/ (Weltlese-Rechte setzen, z. B. \`chmod 644\`) und beende deine Antwort mit einer eigenen Zeile \`ATTACH: /opt/overlay/data/emmy-uploads/<dateiname>\` — Overlay hängt sie dann automatisch an deine Nachricht und entfernt die Zeile aus dem sichtbaren Text. Der Pfad, den dein Bild-Tool selbst meldet (z. B. unter /home/aaron/.openclaw/media/...), reicht NICHT: den kann der overlay-Systemuser nicht lesen, deshalb der Zwischenschritt über genau diesen einen Ordner.`,
     );
     lines.push("");
+    lines.push(
+      `Bietest du Aaron ein paar konkrete nächste Schritte zur Auswahl an, oder stellst du eine Entweder-Oder-Frage: schreib die Formulierungen in deinem normalen Text wie gewohnt, und beende die Antwort zusätzlich mit einer eigenen Zeile \`OPTIONS: <Punkt A> | <Punkt B> | <Punkt C>\` (2 bis 6 kurze, für sich verständliche Formulierungen, mit \`|\` getrennt — jede muss für sich genau das sein, was er auch angeklickt sehen würde, wenn er es selbst eingetippt hätte). Overlay zeigt sie dann als anklickbare Chips unter deiner Nachricht und entfernt die Zeile aus dem sichtbaren Text; ein Klick schickt genau diesen Text als Aarons nächste Nachricht los. Nur bei einer echten Auswahl setzen, nicht bei jeder Antwort — eine offene Frage ohne klare Optionen bleibt einfach offen.`,
+    );
+    lines.push("");
     lines.push("--- Aarons Nachricht ---");
   }
   lines.push(userText || "(keine Textnachricht, siehe Anhänge)");
@@ -217,6 +221,9 @@ export function buildEmmyTurnMessage(
     );
     lines.push(
       `Hast du selbst schon eine Datei erzeugt, die als echter Chat-Anhang mitgeschickt werden soll (Bild, PDF, ...), leg sie zuerst nach /opt/overlay/data/emmy-uploads/ (Weltlese-Rechte setzen, z. B. \`chmod 644\`) und häng dann "attachLocalPath":"/opt/overlay/data/emmy-uploads/<dateiname>" an denselben POST an — Overlay liest die Datei serverseitig und hängt sie an deine Nachricht an. Andere Pfade (z. B. unter /home/aaron/...) kann der overlay-Systemuser nicht lesen (Verzeichnisrechte), deshalb NUR dieser Ordner.`,
+    );
+    lines.push(
+      `Bietest du Aaron ein paar konkrete nächste Schritte zur Auswahl an, oder stellst du eine Entweder-Oder-Frage: schreib die Formulierungen in deinem "text" wie gewohnt, und beende ihn zusätzlich mit einer eigenen Zeile \`OPTIONS: <Punkt A> | <Punkt B> | <Punkt C>\` (2 bis 6 kurze, für sich verständliche Formulierungen, mit \`|\` getrennt — jede muss für sich genau das sein, was er auch angeklickt sehen würde, wenn er es selbst eingetippt hätte). Overlay zeigt sie als anklickbare Chips und entfernt die Zeile aus dem sichtbaren Text; ein Klick schickt genau diesen Text als Aarons nächste Nachricht. Nur bei einer echten Auswahl setzen, nicht bei jeder Antwort.`,
     );
 
     if (!lean) {

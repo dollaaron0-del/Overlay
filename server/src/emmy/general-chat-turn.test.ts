@@ -50,7 +50,9 @@ before(async () => {
           lastRanModel = model;
           const content = raw.includes("TRIGGER_ATTACH_TEST")
             ? `Fertig.\nATTACH: ${attachFilePath}`
-            : `Antwort von ${model}`;
+            : raw.includes("TRIGGER_OPTIONS_TEST")
+              ? "Womit soll ich weitermachen?\n\nOPTIONS: Punkt A | Punkt B"
+              : `Antwort von ${model}`;
           res.write(`data: ${JSON.stringify({ model: "openclaw/main", choices: [{ delta: { content } }] })}\n\n`);
         }
         res.end("data: [DONE]\n\n");
@@ -125,6 +127,12 @@ test("a trailing ATTACH: line becomes a real attachment and is stripped from the
   assert.equal(result.reply?.text, "Fertig.");
   assert.equal(result.reply?.attachments?.length, 1);
   assert.equal(result.reply?.attachments?.[0].mimeType, "image/png");
+});
+
+test("a trailing OPTIONS: line becomes clickable choices and is stripped from the visible text", async () => {
+  const result = await runTurn("TRIGGER_OPTIONS_TEST was jetzt?");
+  assert.equal(result.reply?.text, "Womit soll ich weitermachen?");
+  assert.deepEqual(result.reply?.options, ["Punkt A", "Punkt B"]);
 });
 
 test("limit on Abo 1 → Abo 2 takes over, visibly, with the missed conversation", async () => {

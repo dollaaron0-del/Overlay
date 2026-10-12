@@ -283,6 +283,8 @@ export async function appendMessage(
   needsClarification?: boolean,
   model?: string,
   aboNote?: string,
+  options?: string[],
+  offersResume?: boolean,
 ): Promise<EmmyMessage> {
   const message: EmmyMessage = {
     id: crypto.randomUUID(),
@@ -295,12 +297,27 @@ export async function appendMessage(
     ...(needsClarification ? { needsClarification: true } : {}),
     ...(model ? { model } : {}),
     ...(aboNote ? { aboNote } : {}),
+    ...(options && options.length > 0 ? { options } : {}),
+    ...(offersResume ? { offersResume: true } : {}),
   };
   return mutateStore((store) => {
     const chats = store.chats.map((c) => (c.id === chatId ? { ...c, updatedAt: message.at } : c));
     const next = { ...store, chats, messages: [...store.messages, message] };
     return { next, result: message };
   });
+}
+
+/**
+ * A pause note — "both Abos are at their limit, I'll resend automatically" —
+ * with the "Jetzt nochmal versuchen" button attached (see offersResume's
+ * doc comment on EmmyMessage). Thin wrapper over appendMessage's long
+ * positional-optionals tail purely so each of its four call sites
+ * (emmy.routes.ts's three pause branches, emmy-scheduler.ts's
+ * pauseForClaudeLimit) reads as what it means instead of a run of
+ * `undefined`s ending in a bare `true`.
+ */
+export function appendPauseNoteWithResumeOffer(chatId: string, text: string): Promise<EmmyMessage> {
+  return appendMessage(chatId, "emmy", text, undefined, undefined, undefined, undefined, undefined, undefined, true);
 }
 
 // ---- archive -----------------------------------------------------------------

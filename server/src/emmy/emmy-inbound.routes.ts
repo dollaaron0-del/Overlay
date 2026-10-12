@@ -13,6 +13,7 @@ import { modelFailureNote } from "../openclaw/openclaw-chat-completions.js";
 import { noteAnsweredModel } from "./claude-limit-state.js";
 import { renderMarkdownToPdf, pdfFilenameFor } from "./emmy-pdf.js";
 import { saveGeneratedAttachment, attachLocalUploadFile, splitAttachMarkers } from "./emmy-attachments.js";
+import { splitOptionMarkers } from "./emmy-options.js";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -240,15 +241,20 @@ emmyInboundRouter.post("/", async (req, res) => {
   // several images/files in one message (2026-10-06).
   const split = await splitAttachMarkers(chatId, text);
   if (split.attachments.length > 0) attachments = [...(attachments ?? []), ...split.attachments];
+  // Clickable choice chips — see splitOptionMarkers/EmmyMessage.options's doc
+  // comment. Same convention as ATTACH above, task chats included.
+  const { text: cleanText, options } = splitOptionMarkers(split.text);
 
   const message = await appendMessage(
     chatId,
     "emmy",
-    split.text || "📎",
+    cleanText || "📎",
     attachments,
     isFinalDocument,
     needsClarification === true,
     model,
+    undefined,
+    options,
   );
   publishEmmyMessage(message);
   void indexMessageForMemory(message, chat.title).catch(() => {});

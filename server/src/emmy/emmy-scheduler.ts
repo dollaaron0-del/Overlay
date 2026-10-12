@@ -1,6 +1,6 @@
 import { config } from "../config.js";
 import type { EmmyChat, EmmyMessage } from "@overlay/shared";
-import { appendMessage, listChats, listMessages, updateChat } from "./emmy-store.js";
+import { appendMessage, appendPauseNoteWithResumeOffer, listChats, listMessages, updateChat } from "./emmy-store.js";
 import { buildEmmyTurnMessage, buildEmmyChatCompletionsMessage, sessionKeyFor, turnModelFor } from "./emmy-turn-message.js";
 import { sendEmmyHookTurnWithFallback } from "../openclaw/openclaw-webhook.js";
 import { publishEmmyMessage } from "./emmy-bus.js";
@@ -164,9 +164,8 @@ export async function runRecurringTasksTick(): Promise<{ triggered: string[]; fa
  * for two call sites each).
  */
 async function pauseForClaudeLimit(chatId: string): Promise<void> {
-  const note = await appendMessage(
+  const note = await appendPauseNoteWithResumeOffer(
     chatId,
-    "emmy",
     "Beide Claude-Kontingente sind gerade aufgebraucht. Ich pausiere diese Recherche, statt sie mit einem schwächeren Modell zu Ende zu bringen — sobald wieder Kapazität da ist, mache ich automatisch weiter (Prüfung alle ~15 Minuten).",
   );
   publishEmmyMessage(note);
@@ -464,6 +463,51 @@ async function resendPausedTaskChat(
   markWorking(chat.id, undefined, undefined, chat.category);
 }
 
+/**
+ * One chat's half of runClaudeLimitResumeTick's loop, pulled out so the
+ * "Jetzt nochmal versuchen" button (emmy.routes.ts's POST
+ * /:id/resume-now, Aaron 2026-10-12) can resume exactly one chat on demand
+ * without waiting for — or being blocked by — the tick's own
+ * getClaudeLimit() gate below. That gate exists to save the tick a wasted
+ * round-trip on every ~15min pass while the limit is still obviously up;
+ * a human pressing a button already knows that and wants a real, current
+ * attempt regardless, which is also the one honest way to recover from the
+ * cached claude-limit flag itself being stale (the 2026-10-07 "resets 9am"
+ * misread is exactly this: the tick would have sat out another 8 hours).
+ */
+async function resumeOneClaudeLimitedChat(chat: EmmyChat): Promise<boolean> {
+  if (isWorking(chat.id)) return false;
+  if (chat.kind !== "task") {
+    // General chat: resend what Aaron wrote during the pause. Not awaited —
+    // a real turn can run for minutes and the caller (tick or button route)
+    // is a short-lived request either way.
+    markWorking(chat.id, "Ein Claude-Abo ist wieder frei — ich schicke deine Nachricht jetzt los…");
+    void resendPausedGeneralChat(chat);
+    return true;
+  }
+  if (chat.category !== "research" && chat.claudeLimitPendingFrom) {
+    await resendPausedTaskChat(chat);
+    return true;
+  }
+  const recentMessages = (await listMessages(chat.id)).slice(-config.EMMY_MEMORY_RECENT_MESSAGES);
+  const userText = `[Automatische Fortsetzung] Das Claude-Kontingent ist wieder verfügbar. Bitte diese Recherche wie ursprünglich vereinbart fortsetzen bzw. abschließen.`;
+  const prompt = buildEmmyTurnMessage(chat.title, chat.kind, chat.id, userText, recentMessages, chat.category, chat.researchPhase, {
+    dueAt: chat.dueAt,
+    sourceBound: chat.sourceBound,
+    isFirstMessage: false,
+  });
+  await sendEmmyHookTurnWithFallback(
+    sessionKeyFor(chat.id),
+    "Overlay Scheduler",
+    prompt,
+    turnModelFor(chat.category, chat.researchPhase) || undefined,
+    [config.EMMY_RESEARCH_FALLBACK_MODEL || undefined, config.EMMY_RESEARCH_FALLBACK_MODEL_2 || undefined],
+  );
+  await updateChat(chat.id, { claudeLimitPausedAt: null });
+  markWorking(chat.id, undefined, undefined, chat.category);
+  return true;
+}
+
 export async function runClaudeLimitResumeTick(): Promise<{ resumed: string[]; stillLimited: boolean }> {
   const chats = await listChats();
   const paused = chats.filter((chat) => chat.claudeLimitPausedAt && chat.status !== "done");
@@ -473,39 +517,7 @@ export async function runClaudeLimitResumeTick(): Promise<{ resumed: string[]; s
   const resumed: string[] = [];
   for (const chat of paused) {
     try {
-      // See runRecurringTasksTick's isWorking guard — same lock collision risk.
-      if (isWorking(chat.id)) continue;
-      if (chat.kind !== "task") {
-        // General chat: resend what Aaron wrote during the pause. Not awaited —
-        // a real turn can run for minutes and this tick is driven by a
-        // short-lived timer request.
-        markWorking(chat.id, "Ein Claude-Abo ist wieder frei — ich schicke deine Nachricht jetzt los…");
-        void resendPausedGeneralChat(chat);
-        resumed.push(chat.id);
-        continue;
-      }
-      if (chat.category !== "research" && chat.claudeLimitPendingFrom) {
-        await resendPausedTaskChat(chat);
-        resumed.push(chat.id);
-        continue;
-      }
-      const recentMessages = (await listMessages(chat.id)).slice(-config.EMMY_MEMORY_RECENT_MESSAGES);
-      const userText = `[Automatische Fortsetzung] Das Claude-Kontingent ist wieder verfügbar. Bitte diese Recherche wie ursprünglich vereinbart fortsetzen bzw. abschließen.`;
-      const prompt = buildEmmyTurnMessage(chat.title, chat.kind, chat.id, userText, recentMessages, chat.category, chat.researchPhase, {
-        dueAt: chat.dueAt,
-        sourceBound: chat.sourceBound,
-        isFirstMessage: false,
-      });
-      await sendEmmyHookTurnWithFallback(
-        sessionKeyFor(chat.id),
-        "Overlay Scheduler",
-        prompt,
-        turnModelFor(chat.category, chat.researchPhase) || undefined,
-        [config.EMMY_RESEARCH_FALLBACK_MODEL || undefined, config.EMMY_RESEARCH_FALLBACK_MODEL_2 || undefined],
-      );
-      await updateChat(chat.id, { claudeLimitPausedAt: null });
-      markWorking(chat.id, undefined, undefined, chat.category);
-      resumed.push(chat.id);
+      if (await resumeOneClaudeLimitedChat(chat)) resumed.push(chat.id);
     } catch (err) {
       console.error(`[emmy-scheduler] claude-limit resume for chat ${chat.id} failed: ${(err as Error).message}`);
     }
@@ -516,6 +528,29 @@ export async function runClaudeLimitResumeTick(): Promise<{ resumed: string[]; s
   }
 
   return { resumed, stillLimited: false };
+}
+
+/**
+ * Manual, immediate resume for exactly one chat — the "Jetzt nochmal
+ * versuchen" button on a pause note (see EmmyMessage.offersResume's doc
+ * comment). Returns a short, Aaron-facing reason when there is nothing to
+ * do, so the route can respond usefully instead of silently no-op'ing.
+ */
+export async function resumeChatNow(chatId: string): Promise<{ ok: boolean; reason?: string }> {
+  const chat = (await listChats()).find((c) => c.id === chatId);
+  if (!chat) return { ok: false, reason: "Chat nicht gefunden." };
+  if (!chat.claudeLimitPausedAt) return { ok: false, reason: "Hier ist gerade nichts pausiert." };
+  if (isWorking(chat.id)) return { ok: false, reason: "Läuft schon — ein Versuch ist bereits unterwegs." };
+  try {
+    const resumed = await resumeOneClaudeLimitedChat(chat);
+    if (resumed) {
+      await appendAuditEntry({ type: "claude_limit_resumed", actor: "manual-button", detail: `chat=${chatId}` });
+    }
+    return { ok: resumed, reason: resumed ? undefined : "Konnte gerade nicht gestartet werden." };
+  } catch (err) {
+    console.error(`[emmy-scheduler] manual resume for chat ${chatId} failed: ${(err as Error).message}`);
+    return { ok: false, reason: (err as Error).message };
+  }
 }
 
 /**

@@ -1900,6 +1900,51 @@ button.active {
   color: var(--c-text-3);
 }
 
+/* Clickable choice chips (EmmyMessage.options) — tap instead of type. */
+.emmy2-option-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.emmy2-option-chip {
+  font-size: var(--fs-sm);
+  padding: var(--space-1) var(--space-3);
+  border-radius: 999px;
+  border: 1px solid var(--c-accent);
+  background: transparent;
+  color: var(--c-text);
+  cursor: pointer;
+}
+
+.emmy2-option-chip:hover {
+  background: var(--c-accent-bg);
+}
+
+/* "Jetzt nochmal versuchen" on a pause note (EmmyMessage.offersResume). */
+.emmy2-resume-now {
+  display: block;
+  margin-top: var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--c-accent);
+  background: var(--c-accent);
+  color: var(--c-on-solid);
+  font-weight: 600;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.emmy2-resume-now:hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+
+.emmy2-resume-now:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
 .emmy2-clarify-badge {
   display: inline-block;
   font-size: var(--fs-xs);

@@ -24,6 +24,7 @@ import { appendMessage } from "./emmy-store.js";
 import { publishEmmyMessage } from "./emmy-bus.js";
 import { indexMessageForMemory } from "./emmy-memory.js";
 import { splitAttachMarkers } from "./emmy-attachments.js";
+import { splitOptionMarkers } from "./emmy-options.js";
 
 /**
  * One general-chat turn over /v1/chat/completions with the two Claude
@@ -200,7 +201,11 @@ export async function runGeneralChatTurn(opts: {
       // storing, so Aaron sees the picture, not a raw server path (2026-10-06,
       // root-caused from a case where the same image silently failed to
       // attach across three separate replies).
-      const { text: cleanText, attachments } = await splitAttachMarkers(opts.chatId, text);
+      const { text: textAfterAttachments, attachments } = await splitAttachMarkers(opts.chatId, text);
+      // Clickable choice chips — see splitOptionMarkers/EmmyMessage.options's
+      // doc comment. Runs after ATTACH so an OPTIONS line following a
+      // picture doesn't end up swallowed by the same cleanup pass.
+      const { text: cleanText, options } = splitOptionMarkers(textAfterAttachments);
       reply = await appendMessage(
         opts.chatId,
         "emmy",
@@ -210,6 +215,7 @@ export async function runGeneralChatTurn(opts: {
         false,
         answeredModel,
         aboNote,
+        options,
       );
       publishEmmyMessage(reply);
       void indexMessageForMemory(reply, opts.chatTitle).catch(() => {});

@@ -558,6 +558,8 @@ export function EmmyChatApp({ onOpenProject }: { onOpenProject?: (projectId: str
   const [pending, setPending] = useState<PendingAttachment[]>([]);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Chat ids currently mid-"Jetzt nochmal versuchen" click (EmmyMessage.offersResume).
+  const [resumingChatIds, setResumingChatIds] = useState<Set<string>>(new Set());
   const [newTaskTitle, setNewTaskTitle] = useState("");
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [archive, setArchive] = useState<EmmyArchiveSummary[]>([]);
@@ -818,6 +820,46 @@ export function EmmyChatApp({ onOpenProject }: { onOpenProject?: (projectId: str
     }
   };
 
+  // Clicking one of a message's option chips (see EmmyMessage.options's doc
+  // comment) — independent of sendMessage() above on purpose: the composer's
+  // draft/pending-attachments belong to whatever Aaron might currently be
+  // typing for a *different* message, and a chip click must not touch or
+  // clear any of that.
+  const sendOptionPick = async (chatId: string, text: string) => {
+    setSending(true);
+    setError(null);
+    try {
+      await api.post(`/api/emmy/chats/${chatId}/messages`, { text });
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? `Gespeichert, aber nicht an Emmy gesendet (${err.message}).`
+          : "Gespeichert, aber nicht an Emmy gesendet.",
+      );
+    } finally {
+      setSending(false);
+    }
+  };
+
+  // "Jetzt nochmal versuchen" on a pause note (EmmyMessage.offersResume) —
+  // per-chat loading flag so the button can show it's working instead of
+  // looking like a dead click while the request is in flight.
+  const triggerResumeNow = async (chatId: string) => {
+    setResumingChatIds((prev) => new Set(prev).add(chatId));
+    try {
+      await api.post(`/api/emmy/chats/${chatId}/resume-now`, {});
+    } catch {
+      // Best effort: still paused either way, and the ~15min scheduler tick
+      // picks it up regardless of whether this particular click succeeded.
+    } finally {
+      setResumingChatIds((prev) => {
+        const next = new Set(prev);
+        next.delete(chatId);
+        return next;
+      });
+    }
+  };
+
   const createTask = async () => {
     const title = newTaskTitle.trim();
     setNewTaskTitle("");
@@ -1012,6 +1054,9 @@ export function EmmyChatApp({ onOpenProject }: { onOpenProject?: (projectId: str
                   }
                   onOpenTopicWindow={() => openTopicWindow(topicTitleFrom(m.text), m.text)}
                   onRunInTerminal={runInTerminal}
+                  onPickOption={(text) => sendOptionPick(m.chatId, text)}
+                  onResumeNow={() => triggerResumeNow(m.chatId)}
+                  resuming={resumingChatIds.has(m.chatId)}
                 />
               ))}
               {centerActivity && <ActivityBubble activity={centerActivity} now={now} />}
@@ -1226,6 +1271,9 @@ export function EmmyChatApp({ onOpenProject }: { onOpenProject?: (projectId: str
                   }
                   onOpenTopicWindow={() => openTopicWindow(topicTitleFrom(m.text), m.text)}
                   onRunInTerminal={runInTerminal}
+                  onPickOption={(text) => sendOptionPick(m.chatId, text)}
+                  onResumeNow={() => triggerResumeNow(m.chatId)}
+                  resuming={resumingChatIds.has(m.chatId)}
                 />
               ))}
               {activeActivity && <ActivityBubble activity={activeActivity} now={now} />}
@@ -1799,6 +1847,9 @@ function MessageBubble({
   onImplementInProject,
   onOpenTopicWindow,
   onRunInTerminal,
+  onPickOption,
+  onResumeNow,
+  resuming,
 }: {
   message: EmmyMessage;
   onOpenDocument: () => void;
@@ -1806,6 +1857,12 @@ function MessageBubble({
   onImplementInProject: () => void;
   onOpenTopicWindow?: () => void;
   onRunInTerminal?: (command: string) => void;
+  /** Clicking an option chip (EmmyMessage.options) — sends its exact text as Aaron's next message. */
+  onPickOption?: (text: string) => void;
+  /** "Jetzt nochmal versuchen" on a pause note (EmmyMessage.offersResume). */
+  onResumeNow?: () => void;
+  /** Disables the resume button and shows it's working while that click is in flight. */
+  resuming?: boolean;
 }) {
   const needsClarification = message.role === "emmy" && message.needsClarification === true;
   // Emmy-Antworten werden IMMER vollständig inline gerendert. Die alte
@@ -1850,6 +1907,36 @@ function MessageBubble({
           </a>
         );
       })}
+      {message.options && message.options.length > 0 && onPickOption && (
+        <div className="emmy2-option-chips">
+          {message.options.map((option) => (
+            <button
+              key={option}
+              type="button"
+              className="emmy2-option-chip"
+              onClick={(e) => {
+                e.stopPropagation(); // don't also toggle the footer (outer div's onClick)
+                onPickOption(option);
+              }}
+            >
+              {option}
+            </button>
+          ))}
+        </div>
+      )}
+      {message.offersResume && onResumeNow && (
+        <button
+          type="button"
+          className="emmy2-resume-now"
+          disabled={resuming}
+          onClick={(e) => {
+            e.stopPropagation();
+            onResumeNow();
+          }}
+        >
+          {resuming ? "Wird gesendet…" : "Jetzt nochmal versuchen"}
+        </button>
+      )}
       <div className="emmy2-bubble-footer">
         <span className="emmy2-bubble-time">{formatTimestamp(message.at)}</span>
         {message.role === "emmy" && aboLabel(message.model) && (

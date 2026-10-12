@@ -75,6 +75,35 @@ export interface EmmyMessage {
    * display hint, never fed back to the model.
    */
   aboNote?: string;
+  /**
+   * Clickable choices rendered as chips under this reply — Emmy offering a
+   * short list of next steps, or a plain either/or question, instead of
+   * Aaron having to type the exact wording back. Parsed server-side out of
+   * an `OPTIONS:` marker line in her raw reply (see splitOptionMarkers in
+   * emmy-attachments.ts, instructions in emmy-turn-message.ts) the same way
+   * `ATTACH:` lines become real attachments — never fed back to the model,
+   * purely a display/input-shortcut hint. Clicking one sends its exact text
+   * as Aaron's next message (see EmmyChatApp's onPickOption), so each entry
+   * must stand on its own as something he could equally have typed.
+   * Aaron, 2026-10-12: "Wenn du mir eine Auswahl gibst ... dann kann ich
+   * diese in deiner Nachricht anklicken."
+   */
+  options?: string[];
+  /**
+   * Set on the one message that told Aaron both Claude subscriptions (or a
+   * single interrupted dispatch) were paused — see bothLimitedNote in
+   * general-chat-turn.ts and the dispatchInFlightSince resume path. Renders
+   * a "Jetzt nochmal versuchen" button that POSTs
+   * /api/emmy/chats/:id/resume-now instead of waiting for the next ~15min
+   * scheduler tick. Aaron, 2026-10-12: "wenn du ans Limit kommst ein Button
+   * der dazu führt das du an dem Punkt weiter machst, bei dem du
+   * aufgehört hast." Cleared implicitly once the pause itself clears — the
+   * button is only ever meaningful on the single most recent pause note, so
+   * the frontend only needs to honour it on a message where the chat's own
+   * claudeLimitPausedAt/dispatchInFlightSince is still set, not track a
+   * separate "already resumed" state here.
+   */
+  offersResume?: boolean;
 }
 
 export interface EmmyChat {
