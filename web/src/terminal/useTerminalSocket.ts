@@ -53,6 +53,11 @@ function writeFollowingScroll(terminal: Terminal, chunk: string) {
  * effect (where Ctrl+V/right-click/the paste box call this) runs before this
  * hook's socket exists on first mount, so a ref is how it reaches across;
  * it's a no-op until the socket actually opens.
+ *
+ * `sendScrollRef`, same pattern: populated with a function that sends a
+ * wheel gesture as a dedicated "scroll" message, for TerminalPanel's own
+ * wheel listener to call instead of letting xterm.js scroll its own (for a
+ * tmux-backed session, meaningless — see PtySession.scroll) buffer.
  */
 export interface TerminalSocket {
   status: ConnectionStatus;
@@ -71,6 +76,7 @@ export function useTerminalSocket(
   wsPath: string | null,
   terminal: Terminal | null,
   sendPasteRef?: MutableRefObject<(text: string) => void>,
+  sendScrollRef?: MutableRefObject<(lines: number) => void>,
 ): TerminalSocket {
   const socketRef = useRef<ReconnectingSocket<PtyServerMessage, PtyClientMessage> | null>(null);
   const [status, setStatus] = useState<ConnectionStatus>("connecting");
@@ -96,6 +102,7 @@ export function useTerminalSocket(
     });
     socketRef.current = socket;
     if (sendPasteRef) sendPasteRef.current = (text) => socket.send({ type: "paste", data: text });
+    if (sendScrollRef) sendScrollRef.current = (lines) => socket.send({ type: "scroll", lines });
 
     const unsubscribe = socket.onMessage((msg) => {
       if (msg.type === "data") writeFollowingScroll(terminal, msg.chunk);
@@ -145,6 +152,7 @@ export function useTerminalSocket(
       socket.close();
       socketRef.current = null;
       if (sendPasteRef) sendPasteRef.current = () => {};
+      if (sendScrollRef) sendScrollRef.current = () => {};
     };
     // sendPasteRef is a ref: identity doesn't matter for re-running this effect.
     // eslint-disable-next-line react-hooks/exhaustive-deps

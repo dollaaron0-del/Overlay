@@ -191,12 +191,57 @@ before(async () => {
       claudeLimitPausedAt: iso(-20 * MINUTE_MS),
       claudeLimitPendingFrom: iso(-20 * MINUTE_MS),
     }),
+
+    // --- interrupted-dispatch resume fixtures ---
+    // Instant task chat whose dispatch was still marked in-flight -> Overlay
+    // died mid-send (pm2 restart), so this process never ran isWorking for it.
+    chat({
+      id: "interrupted-task",
+      category: "instant",
+      intervalHours: undefined,
+      status: "in_progress",
+      createdAt: iso(-5 * MINUTE_MS),
+      updatedAt: iso(-5 * MINUTE_MS),
+      dispatchInFlightSince: iso(-5 * MINUTE_MS),
+    }),
+    // Research task, same interruption, pre-discussion phase -> the
+    // "continue the research" branch, not the plain resend. createdAt is
+    // deliberately recent (not the chat() factory's 30h-old default): a
+    // research chat older than RESEARCH_STALL_HOURS is exactly what
+    // runStalledResearchWatchdogTick's own test section looks for, and that
+    // section runs earlier in this file — it would mark this chat working
+    // via its own redispatch, in-memory state that (unlike the fixtures
+    // reloaded per describe) carries across the rest of this file's tests,
+    // and this chat would then wrongly look "genuinely still running" to
+    // the assertions below for a reason that has nothing to do with them.
+    chat({
+      id: "interrupted-research",
+      category: "research",
+      intervalHours: undefined,
+      researchPhase: "gathering",
+      status: "in_progress",
+      createdAt: iso(-5 * MINUTE_MS),
+      updatedAt: iso(-5 * MINUTE_MS),
+      dispatchInFlightSince: iso(-5 * MINUTE_MS),
+    }),
+    // Marked in-flight, but a turn for it is genuinely still running in
+    // *this* process (markWorking called in the test below before the tick)
+    // -> must NOT be treated as interrupted.
+    chat({
+      id: "interrupted-still-working",
+      category: "instant",
+      intervalHours: undefined,
+      status: "in_progress",
+      dispatchInFlightSince: iso(-5 * MINUTE_MS),
+    }),
   ];
 
   const messages = [
     { id: "m1", chatId: "stall-masked-by-aaron-nudge", role: "me" as const, text: "Läuft das schon?", at: iso(-0.5 * HOUR_MS) },
     { id: "m2", chatId: "stall-recent-emmy-ping", role: "emmy" as const, text: "Noch dabei, brauche 2h mehr.", at: iso(-0.5 * HOUR_MS) },
     { id: "m3", chatId: "paused-instant-task", role: "me" as const, text: "Prüf bitte die Fristen.", at: iso(-20 * MINUTE_MS) },
+    { id: "m4", chatId: "interrupted-task", role: "me" as const, text: "Wie ist der Stand beim Rechnungsprogramm?", at: iso(-5 * MINUTE_MS) },
+    { id: "m5", chatId: "interrupted-still-working", role: "me" as const, text: "Noch da?", at: iso(-5 * MINUTE_MS) },
   ];
 
   await fs.mkdir(path.join(tmpCwd, "data"), { recursive: true });
@@ -393,4 +438,57 @@ test("resends a paused instant task chat once the Claude limit has cleared", asy
   const chat = (await store.listChats()).find((c) => c.id === "paused-instant-task");
   assert.equal(chat?.claudeLimitPausedAt ?? null, null);
   assert.equal(chat?.claudeLimitPendingFrom ?? null, null);
+});
+
+// One tick, one shared result: runInterruptedDispatchResumeTick() sweeps
+// every stuck chat in a single call, so splitting "resumes the task chat" /
+// "resumes the research chat" / "leaves the still-working one alone" into
+// separate tests each calling the tick again would have the first call
+// already resolve every chat the later ones expect to still find stuck
+// (interrupted-still-working included, before it had a chance to be marked
+// working) — asserted together against the one real tick instead.
+test("resumes interrupted task/research chats, leaves a genuinely still-running one alone", async () => {
+  const activity = await import("./emmy-activity.js");
+  activity.markWorking("interrupted-still-working");
+  try {
+    const result = await scheduler.runInterruptedDispatchResumeTick();
+
+    assert.ok(result.resumed.includes("interrupted-task"));
+    assert.match(
+      receivedMessagesByChatId["interrupted-task"] ?? "",
+      /Overlay wurde neu gestartet[\s\S]*Wie ist der Stand beim Rechnungsprogramm/,
+    );
+    const taskChat = (await store.listChats()).find((c) => c.id === "interrupted-task");
+    assert.equal(taskChat?.dispatchInFlightSince ?? null, null);
+
+    assert.ok(result.resumed.includes("interrupted-research"));
+    assert.match(receivedMessagesByChatId["interrupted-research"] ?? "", /Overlay wurde neu gestartet/);
+    const researchChat = (await store.listChats()).find((c) => c.id === "interrupted-research");
+    assert.equal(researchChat?.dispatchInFlightSince ?? null, null);
+
+    assert.ok(!result.resumed.includes("interrupted-still-working"));
+    const stillWorkingChat = (await store.listChats()).find((c) => c.id === "interrupted-still-working");
+    // Still marked in-flight — a genuinely running turn's own dispatch()
+    // finally-clause will clear it when it settles, not this tick.
+    assert.ok(stillWorkingChat?.dispatchInFlightSince);
+  } finally {
+    activity.markIdle("interrupted-still-working");
+    // Simulates what the chat's own, genuinely-running dispatch() would do
+    // on settling normally (see emmy.routes.ts's finally clause) — without
+    // this, the marker this test deliberately left set would make the next
+    // test's tick call find (and wrongly resume) this chat all over again.
+    await store.updateChat("interrupted-still-working", { dispatchInFlightSince: null });
+  }
+});
+
+test("summarizes the interrupted-dispatch resume tick in one audit log entry", async () => {
+  const entries = await auditLog.listAuditEntries();
+  const entry = entries.find((e) => e.type === "interrupted_dispatch_resumed");
+  assert.ok(entry, "expected an interrupted_dispatch_resumed audit entry");
+  assert.equal(entry?.actor, "emmy-scheduler");
+});
+
+test("a second tick with nothing left in-flight resumes nothing", async () => {
+  const result = await scheduler.runInterruptedDispatchResumeTick();
+  assert.equal(result.resumed.length, 0);
 });

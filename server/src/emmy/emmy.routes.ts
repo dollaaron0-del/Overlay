@@ -763,7 +763,24 @@ emmySendRouter.post("/:id/messages", async (req, res) => {
   // protocol, which the completions path doesn't carry yet.
   const useChatCompletionsPath = config.OPENCLAW_CHAT_COMPLETIONS_ENABLED && chat.kind !== "task" && !chatRouting?.planOnly;
 
+  // Set right before the actual send, cleared in the finally below once this
+  // attempt settles either way — see dispatchInFlightSince's own doc comment
+  // in shared/src/emmy-types.ts. Still set on a later read (Overlay itself
+  // died mid-dispatch; a pm2 restart kills the whole in-memory call stack,
+  // not just a connection within it, so no catch/finally in THIS attempt
+  // ever gets to run) is exactly what emmy-scheduler.ts's
+  // runInterruptedDispatchResumeTick looks for to retry automatically
+  // instead of leaving the chat silently stuck (Aaron, 2026-10-11 night).
   const dispatch = async () => {
+    await updateChat(chat.id, { dispatchInFlightSince: new Date().toISOString() });
+    try {
+      await dispatchOnce();
+    } finally {
+      await updateChat(chat.id, { dispatchInFlightSince: null });
+    }
+  };
+
+  const dispatchOnce = async () => {
     await noteTurnDispatched(chat.id, routedModel);
     if (useChatCompletionsPath) {
       try {

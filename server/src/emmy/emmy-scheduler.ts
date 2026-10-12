@@ -388,19 +388,29 @@ export async function runStalledResearchWatchdogTick(): Promise<{ redispatched: 
  * (emmy.routes.ts): sends every message Aaron wrote since the pause as one
  * turn. Still limited → stays paused silently, the next tick tries again.
  */
-async function resendPausedGeneralChat(chat: EmmyChat): Promise<void> {
+/**
+ * @param from Pending-since timestamp to resend from — defaults to the
+ *   Claude-limit pause field so every existing call site keeps working
+ *   unchanged; runInterruptedDispatchResumeTick passes dispatchInFlightSince
+ *   instead, for a different pause reason (see its own doc comment).
+ * @param reasonPrefix Prepended to the resent text so Aaron sees the honest
+ *   reason this is arriving late, not a generic one that doesn't fit every
+ *   trigger.
+ */
+async function resendPausedGeneralChat(
+  chat: EmmyChat,
+  from: string | null | undefined = chat.claudeLimitPendingFrom,
+  reasonPrefix = "[Automatisch nachgereicht — beide Claude-Abos waren am Limit.",
+): Promise<void> {
   try {
-    const from = chat.claudeLimitPendingFrom;
     const messages = await listMessages(chat.id);
     const pending = from ? messages.filter((m) => m.role === "me" && m.at >= from) : [];
     if (!from || pending.length === 0) {
-      await updateChat(chat.id, { claudeLimitPausedAt: null, claudeLimitPendingFrom: null });
+      await updateChat(chat.id, { claudeLimitPausedAt: null, claudeLimitPendingFrom: null, dispatchInFlightSince: null });
       return;
     }
     const since = new Date(from).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Berlin" });
-    const text = `[Automatisch nachgereicht — beide Claude-Abos waren am Limit. Aarons Nachricht(en) seit ${since}:]\n\n${pending
-      .map((m) => m.text)
-      .join("\n\n")}`;
+    const text = `${reasonPrefix} Aarons Nachricht(en) seit ${since}:]\n\n${pending.map((m) => m.text).join("\n\n")}`;
     await runGeneralChatTurn({
       chatId: chat.id,
       chatTitle: chat.title,
@@ -408,15 +418,15 @@ async function resendPausedGeneralChat(chat: EmmyChat): Promise<void> {
       message: buildEmmyChatCompletionsMessage(text, [], { isFirstMessage: false }),
       history: messages.filter((m) => m.at < from),
     });
-    await updateChat(chat.id, { claudeLimitPausedAt: null, claudeLimitPendingFrom: null });
+    await updateChat(chat.id, { claudeLimitPausedAt: null, claudeLimitPendingFrom: null, dispatchInFlightSince: null });
   } catch (err) {
     if (err instanceof BothAbosLimitedError) return; // still limited — stays paused
     console.error(`[emmy-scheduler] resending paused general chat failed: ${(err as Error).message}`);
-    await updateChat(chat.id, { claudeLimitPausedAt: null, claudeLimitPendingFrom: null });
+    await updateChat(chat.id, { claudeLimitPausedAt: null, claudeLimitPendingFrom: null, dispatchInFlightSince: null });
     const note = await appendMessage(
       chat.id,
       "emmy",
-      `Ich wollte deine Nachricht nachschicken, sobald ein Abo frei ist — das ist aber schiefgegangen (${(err as Error).message}). Schreib sie bitte einfach nochmal.`,
+      `Ich wollte deine Nachricht nachschicken — das ist aber schiefgegangen (${(err as Error).message}). Schreib sie bitte einfach nochmal.`,
     );
     publishEmmyMessage(note);
   } finally {
@@ -429,18 +439,20 @@ async function resendPausedGeneralChat(chat: EmmyChat): Promise<void> {
  * (emmy.routes.ts): sends every message Aaron wrote since the pause as one
  * hook turn on the normal routed chain (Sonnet → Abo B, never Gemini).
  */
-async function resendPausedTaskChat(chat: EmmyChat): Promise<void> {
-  const from = chat.claudeLimitPendingFrom!;
+/** See resendPausedGeneralChat's doc comment — same from/reasonPrefix generalization, same reason. */
+async function resendPausedTaskChat(
+  chat: EmmyChat,
+  from: string = chat.claudeLimitPendingFrom!,
+  reasonPrefix = "[Automatisch nachgereicht — beide Claude-Abos waren am Limit.",
+): Promise<void> {
   const messages = await listMessages(chat.id);
   const pending = messages.filter((m) => m.role === "me" && m.at >= from);
   if (pending.length === 0) {
-    await updateChat(chat.id, { claudeLimitPausedAt: null, claudeLimitPendingFrom: null });
+    await updateChat(chat.id, { claudeLimitPausedAt: null, claudeLimitPendingFrom: null, dispatchInFlightSince: null });
     return;
   }
   const since = new Date(from).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Berlin" });
-  const text = `[Automatisch nachgereicht — beide Claude-Abos waren am Limit. Aarons Nachricht(en) seit ${since}:]\n\n${pending
-    .map((m) => m.text)
-    .join("\n\n")}`;
+  const text = `${reasonPrefix} Aarons Nachricht(en) seit ${since}:]\n\n${pending.map((m) => m.text).join("\n\n")}`;
   const recentMessages = messages.filter((m) => m.at < from).slice(-2);
   const prompt = buildEmmyTurnMessage(chat.title, chat.kind, chat.id, text, recentMessages, chat.category, chat.researchPhase, {
     dueAt: chat.dueAt,
@@ -448,7 +460,7 @@ async function resendPausedTaskChat(chat: EmmyChat): Promise<void> {
   });
   const routing = await resolveChatRouting({ text, isFirstMessage: false, hasAttachments: false }, { claudeLimited: false });
   await sendEmmyHookTurnWithFallback(sessionKeyFor(chat.id), `Overlay-Aufgabe: ${chat.title}`, prompt, routing.model, routing.fallbacks);
-  await updateChat(chat.id, { claudeLimitPausedAt: null, claudeLimitPendingFrom: null });
+  await updateChat(chat.id, { claudeLimitPausedAt: null, claudeLimitPendingFrom: null, dispatchInFlightSince: null });
   markWorking(chat.id, undefined, undefined, chat.category);
 }
 
@@ -504,4 +516,78 @@ export async function runClaudeLimitResumeTick(): Promise<{ resumed: string[]; s
   }
 
   return { resumed, stillLimited: false };
+}
+
+/**
+ * Finds every chat where a dispatch was still marked in-flight on the last
+ * read — meaning Overlay itself died mid-dispatch (a pm2 restart kills the
+ * whole in-memory call stack driving that HTTP request, so neither its
+ * catch nor its finally in emmy.routes.ts ever got to run and clear the
+ * marker) — and resends automatically. Same "paused, then resumed off
+ * disk-persisted state" shape as runClaudeLimitResumeTick, for a different
+ * pause reason: see dispatchInFlightSince's doc comment in emmy-types.ts.
+ *
+ * Runs off the same systemd-timer-driven /run-now endpoint as the other
+ * ticks, AND once right at server startup (index.ts) — the whole point is
+ * recovering from the restart that just happened, so waiting for the next
+ * periodic tick (~15min) would leave Aaron looking at a dead chat for most
+ * of that window. isWorking(chat.id) is the correct "is this actually still
+ * stuck" check even right after a restart: a freshly started process can
+ * never have isWorking(chat.id) true for a chat it hasn't dispatched
+ * anything for yet, so a lingering dispatchInFlightSince with isWorking
+ * false can only mean the marker predates this process.
+ */
+export async function runInterruptedDispatchResumeTick(): Promise<{ resumed: string[] }> {
+  const chats = await listChats();
+  const stuck = chats.filter((chat) => chat.dispatchInFlightSince && !isWorking(chat.id));
+  if (stuck.length === 0) return { resumed: [] };
+
+  const restartReasonPrefix =
+    "[Automatisch nachgereicht — Overlay wurde neu gestartet, während ich an deiner Nachricht gearbeitet habe.";
+  const resumed: string[] = [];
+  for (const chat of stuck) {
+    const from = chat.dispatchInFlightSince!;
+    try {
+      if (chat.kind !== "task") {
+        markWorking(chat.id, "Overlay ist neu gestartet — ich schicke deine Nachricht jetzt nochmal los…");
+        void resendPausedGeneralChat(chat, from, restartReasonPrefix);
+        resumed.push(chat.id);
+        continue;
+      }
+      if (chat.category !== "research") {
+        await resendPausedTaskChat(chat, from, restartReasonPrefix);
+        resumed.push(chat.id);
+        continue;
+      }
+      // Research task: same shape as runClaudeLimitResumeTick's research
+      // branch, honest about the actual reason instead of a Claude limit.
+      const recentMessages = (await listMessages(chat.id)).slice(-config.EMMY_MEMORY_RECENT_MESSAGES);
+      const userText =
+        "[Automatische Fortsetzung] Overlay wurde neu gestartet, während ich an dieser Aufgabe gearbeitet habe. Bitte wie zuvor vereinbart fortsetzen bzw. abschließen.";
+      const prompt = buildEmmyTurnMessage(chat.title, chat.kind, chat.id, userText, recentMessages, chat.category, chat.researchPhase, {
+        dueAt: chat.dueAt,
+        sourceBound: chat.sourceBound,
+        isFirstMessage: false,
+      });
+      await sendEmmyHookTurnWithFallback(
+        sessionKeyFor(chat.id),
+        "Overlay Scheduler",
+        prompt,
+        turnModelFor(chat.category, chat.researchPhase) || undefined,
+        [config.EMMY_RESEARCH_FALLBACK_MODEL || undefined, config.EMMY_RESEARCH_FALLBACK_MODEL_2 || undefined],
+      );
+      await updateChat(chat.id, { dispatchInFlightSince: null });
+      markWorking(chat.id, undefined, undefined, chat.category);
+      resumed.push(chat.id);
+    } catch (err) {
+      console.error(`[emmy-scheduler] interrupted-dispatch resume for chat ${chat.id} failed: ${(err as Error).message}`);
+      await updateChat(chat.id, { dispatchInFlightSince: null });
+    }
+  }
+
+  if (resumed.length > 0) {
+    await appendAuditEntry({ type: "interrupted_dispatch_resumed", actor: ACTOR, detail: `resumed=${resumed.length}` });
+  }
+
+  return { resumed };
 }

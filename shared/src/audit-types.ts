@@ -15,6 +15,7 @@ export type AuditEventType =
   | "research_due_check_triggered"
   | "research_watchdog_ran"
   | "claude_limit_resumed"
+  | "interrupted_dispatch_resumed"
   | "vault_entry_saved";
 
 export interface AuditEntry {

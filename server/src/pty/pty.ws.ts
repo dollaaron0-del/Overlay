@@ -92,6 +92,9 @@ function attachPtySession(ws: WebSocket, session: PtySession, evict: () => void)
       case "resize":
         session.setClientSize(clientId, msg.cols, msg.rows);
         break;
+      case "scroll":
+        session.scroll(msg.lines);
+        break;
       case "kill":
         // Tear the session down server-side, then close this socket. The
         // client's ReconnectingSocket is not closedByUser, so its backoff

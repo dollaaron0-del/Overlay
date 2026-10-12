@@ -65,6 +65,9 @@ export function TerminalPanel({
   // comment for why every interactive paste path below goes through this
   // instead of xterm's own term.paste().
   const sendPasteRef = useRef<(text: string) => void>(() => {});
+  // Same pattern, for the wheel handler below instead of xterm's own
+  // (for a tmux-backed session, meaningless) local scrollback.
+  const sendScrollRef = useRef<(lines: number) => void>(() => {});
   const [terminal, setTerminal] = useState<Terminal | null>(null);
   const [pasteBoxOpen, setPasteBoxOpen] = useState(false);
 
@@ -351,6 +354,40 @@ export function TerminalPanel({
     };
     container.addEventListener("touchend", onTouchEnd);
 
+    // Routes the wheel gesture to the server's tmux copy-mode (see
+    // PtySession.scroll's doc comment for the why) instead of letting
+    // xterm.js scroll its own — for a tmux-backed session, meaningless —
+    // local buffer, which is what "Ich kann jetzt gar nicht mehr scrollen im
+    // Terminal" (Aaron, 2026-10-11 night) actually was. Capture phase plus
+    // stopImmediatePropagation so this runs before xterm's own wheel
+    // listener, attached to a descendant element, ever sees the event.
+    //
+    // deltaMode 1 (DOM_DELTA_LINE) already counts lines; the far more common
+    // deltaMode 0 (DOM_DELTA_PIXEL) doesn't, so it's divided down by a cell
+    // height estimate — not xterm's own (private) measured one, just the
+    // ~33px/line a mouse's "3 lines per notch" convention implies at a
+    // 100px/notch step, close enough that the scroll speed feels normal
+    // without reaching into internals for it. Batched over a short window
+    // rather than issuing a `tmux` CLI round-trip per wheel event, which
+    // fires far more often than that during a real scroll gesture.
+    let wheelLineAccumulator = 0;
+    let wheelFlushTimer: ReturnType<typeof setTimeout> | null = null;
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      wheelLineAccumulator += event.deltaMode === 1 ? event.deltaY : event.deltaY / 33;
+      if (wheelFlushTimer) return;
+      wheelFlushTimer = setTimeout(() => {
+        wheelFlushTimer = null;
+        const lines = Math.round(wheelLineAccumulator);
+        wheelLineAccumulator = 0;
+        // Negated: deltaY < 0 is a physical scroll up, which should move
+        // back into history — positive in PtySession.scroll's convention.
+        if (lines !== 0) sendScrollRef.current(-lines);
+      }, 40);
+    };
+    container.addEventListener("wheel", onWheel, { capture: true, passive: false });
+
     term.open(container);
     safeFit();
     setTerminal(term);
@@ -405,6 +442,7 @@ export function TerminalPanel({
       cancelAnimationFrame(raf);
       clearTimeout(lateFit);
       if (resizeDebounceTimer) clearTimeout(resizeDebounceTimer);
+      if (wheelFlushTimer) clearTimeout(wheelFlushTimer);
       oscClipboardHandler.dispose();
       resizeObserver.disconnect();
       window.visualViewport?.removeEventListener("resize", debouncedFit);
@@ -415,6 +453,7 @@ export function TerminalPanel({
       container.removeEventListener("contextmenu", onContextMenu);
       container.removeEventListener("mousedown", onMouseDown);
       container.removeEventListener("touchend", onTouchEnd);
+      container.removeEventListener("wheel", onWheel, { capture: true });
       term.dispose();
       setTerminal(null);
     };
@@ -423,7 +462,7 @@ export function TerminalPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const { status } = useTerminalSocket(wsPath, terminal, sendPasteRef);
+  const { status } = useTerminalSocket(wsPath, terminal, sendPasteRef, sendScrollRef);
 
   // Fill the prompt with a command handed over from the chat, once connected.
   // Trailing newline stripped so it never auto-runs — Aaron reviews and hits

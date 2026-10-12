@@ -45,6 +45,15 @@ export function sanitizeTmuxSessionName(rawId: string): string {
  *  - history-limit: tmux's own default (2000) is generously short next to
  *    hours of Claude CLI output; a generous limit here is what makes
  *    capture-pane below worth doing at all.
+ * Deliberately does NOT set `mouse on`. That was the first instinct for
+ * making the wheel scroll tmux's own history (see scroll() below for why
+ * xterm.js's own scrollback has nothing to scroll into otherwise) and it
+ * does work for the wheel — but tmux's mouse mode also makes xterm.js
+ * forward click-drag as mouse reports instead of letting its own
+ * SelectionService run, which silently breaks copying text out of the
+ * terminal entirely (confirmed end-to-end, 2026-10-11: drag-select then
+ * Ctrl+C copied nothing, with or without the usual Shift override). scroll()
+ * gets the same result a different way, so mouse mode never needs to go on.
  *
  * Retries briefly: this runs right after spawning a *brand new* session, so
  * the tmux server can still be mid-startup for the first call or two.
@@ -119,6 +128,18 @@ export class PtySession {
   private cols = INITIAL_COLS;
   private rows = INITIAL_ROWS;
   private readonly tmuxSessionName?: string;
+  /**
+   * Set while scroll() has put a tmux-backed session into copy-mode to
+   * serve a wheel-scroll gesture (see scroll()'s doc comment). tmux's
+   * copy-mode is modal: once in it, keys navigate/search the scrollback
+   * instead of reaching the shell, so the next real keystroke has to back
+   * out of it first — write() does exactly that, then clears this flag.
+   * Tracked in memory rather than asked of tmux (`#{pane_in_mode}`) because
+   * this needs checking on every single keystroke, and a synchronous CLI
+   * round-trip per character is not worth paying for something this session
+   * already knows the answer to.
+   */
+  private inCopyMode = false;
 
   /**
    * `tmuxSessionName`, when given, runs the command inside `tmux new-session
@@ -190,8 +211,59 @@ export class PtySession {
     return this.attachedClients.size > 0;
   }
 
+  /**
+   * A real keystroke (as opposed to the out-of-band scroll() below) always
+   * means the user wants to be talking to the live shell/CLI again. If a
+   * wheel-scroll gesture left this session in tmux's copy-mode, back out of
+   * it first — otherwise this very keystroke would navigate copy-mode
+   * instead of reaching the shell, and everything typed after would too,
+   * until something else happened to cancel it.
+   */
   write(data: string): void {
-    if (!this.exited) this.proc.write(data);
+    if (this.exited) return;
+    if (this.inCopyMode && this.tmuxSessionName) {
+      this.inCopyMode = false;
+      const name = this.tmuxSessionName;
+      execFile("tmux", ["send-keys", "-t", name, "-X", "cancel"], () => this.proc.write(data));
+      return;
+    }
+    this.proc.write(data);
+  }
+
+  /**
+   * Routes a mouse-wheel gesture to tmux's copy-mode instead of to xterm.js's
+   * own scrollback. tmux manages its pane as its own full-screen grid,
+   * redrawn via cursor-positioned escapes rather than a plain stream of
+   * newlines, so the client's local scrollback has nothing useful left to
+   * scroll into once a session is tmux-backed — wheel-scrolling visibly did
+   * nothing at all (Aaron, 2026-10-11 night, right after tmux-backing every
+   * session shipped: "Ich kann jetzt gar nicht mehr scrollen im Terminal").
+   *
+   * The obvious fix is tmux's own `mouse on`, which makes it negotiate mouse
+   * tracking with the attached client so wheel ticks arrive as mouse
+   * reports instead — and does work for scrolling. It was tried and reverted
+   * the same night: once mouse tracking is active, xterm.js forwards
+   * click-drag as mouse reports too, instead of running its own
+   * SelectionService, which breaks copying text out of the terminal
+   * outright (confirmed with and without the usual Shift override to force
+   * local selection — neither copied anything). This does the same job
+   * out-of-band over the `tmux` CLI instead, so mouse tracking never needs
+   * to go on and click-drag selection is untouched.
+   *
+   * No-op for a session without a tmux backing (the plain-spawn path used by
+   * tests) — there is no copy-mode to enter.
+   */
+  scroll(lines: number): void {
+    if (!this.tmuxSessionName || lines === 0 || this.exited) return;
+    const name = this.tmuxSessionName;
+    const direction = lines > 0 ? "scroll-up" : "scroll-down";
+    this.inCopyMode = true;
+    // copy-mode is safe to invoke even if already in it (no-op on the
+    // existing mode rather than an error), so no need to track that
+    // separately before deciding whether to call it.
+    execFile("tmux", ["copy-mode", "-t", name], () => {
+      execFile("tmux", ["send-keys", "-t", name, "-X", "-N", String(Math.abs(lines)), direction], () => {});
+    });
   }
 
   /**

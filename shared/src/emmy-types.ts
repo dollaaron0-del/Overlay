@@ -132,6 +132,23 @@ export interface EmmyChat {
    */
   claudeLimitPendingFrom?: string;
   /**
+   * ISO timestamp set right before dispatching a turn and cleared right after
+   * it settles (success or failure) — see emmy.routes.ts's dispatch(). Still
+   * set on a later read means the clearing step never ran: Overlay itself
+   * died mid-dispatch (pm2 restart; a live HTTP request and the in-memory
+   * call stack driving it both just vanish, with nothing left for the
+   * original request to retry). Aaron, 2026-10-11 night, right after the
+   * terminal got the same restart-survival treatment via tmux: "im Overlay
+   * chat bekomme ich eine fehlermeldung und die Aufgabe wird abgebrochen."
+   * emmy-scheduler.ts's runInterruptedDispatchResumeTick finds any chat still
+   * marked this way on the next tick (including one run right at startup,
+   * not just the periodic systemd one) and resends automatically — same
+   * "paused, then resumed off disk-persisted state" shape as
+   * claudeLimitPausedAt, for a different reason to pause. Absent = nothing
+   * mid-flight.
+   */
+  dispatchInFlightSince?: string | null;
+  /**
    * Set on the chat Aaron is actually typing in when a message classifies as
    * research: the goal + time-budget question is asked right here, and no task
    * chat exists yet. His next message in this chat supplies the answer, and

@@ -8,6 +8,9 @@ import { sharedCredentialsFile } from "./pty/claude-home.js";
 import { startGitDeployWatcher, stopGitDeployWatcher } from "./projects/git-deploy-watcher.js";
 import { startCpuHealthScheduler } from "./cpu-health/cpu-health-scheduler.js";
 import { startNetworkThroughputSampler } from "./network-throughput.js";
+import { runInterruptedDispatchResumeTick } from "./emmy/emmy-scheduler.js";
+import { publishEmmyChats } from "./emmy/emmy-bus.js";
+import { listChats } from "./emmy/emmy-store.js";
 
 // Defense in depth: Express 4 does not catch a rejected promise thrown by an
 // async route handler on its own — without this, one unexpected rejection
@@ -61,6 +64,20 @@ server.listen(config.PORT, config.BIND_ADDRESS, () => {
           : "CLAUDE_SHARED_HOME is unset, so this fell back to this process's own home dir — set it to the .claude directory of whichever user ran `claude login` (see docs/DEPLOYMENT.md)."),
     );
   }
+  // Best-effort, not awaited: recovers any chat whose dispatch was still
+  // marked in-flight when this process last died (pm2 restart mid-turn —
+  // see dispatchInFlightSince's doc comment in emmy-types.ts). The periodic
+  // systemd-timer tick (emmy-scheduler.routes.ts) covers this too, but only
+  // every ~15min; running it once right here means a chat interrupted by
+  // the very restart that just happened doesn't sit dead that whole window.
+  void runInterruptedDispatchResumeTick()
+    .then((result) => {
+      if (result.resumed.length > 0) {
+        console.log(`[emmy-scheduler] resumed ${result.resumed.length} dispatch(es) interrupted by the last restart.`);
+        return listChats().then(publishEmmyChats);
+      }
+    })
+    .catch((err) => console.error(`[emmy-scheduler] startup dispatch-resume failed: ${(err as Error).message}`));
 });
 
 function shutdown(): void {

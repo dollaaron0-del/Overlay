@@ -200,6 +200,8 @@ export async function updateChat(
     claudeLimitPendingFrom?: string | null;
     /** Set when the goal/time-budget question is asked in place, `null` once it is answered or dropped. */
     pendingResearch?: EmmyPendingResearch | null;
+    /** Set right before dispatching a turn, `null` once it settles — see dispatchInFlightSince's doc comment in emmy-types.ts. */
+    dispatchInFlightSince?: string | null;
   } & EmmyCategoryPatch,
 ): Promise<EmmyChat | undefined> {
   return mutateStore((store) => {
