@@ -14,6 +14,7 @@ let server: http.Server;
 let attachFilePath: string;
 const limited = new Set<string>();
 const timedOut = new Set<string>();
+const authBroken = new Set<string>();
 let lastRanModel = "";
 const received: { model: string; body: string }[] = [];
 
@@ -46,6 +47,8 @@ before(async () => {
           res.write(`data: ${JSON.stringify({ error: { message: "You've hit your session limit · resets 1pm (Europe/Berlin)", type: "rate_limit_error" } })}\n\n`);
         } else if (timedOut.has(model)) {
           res.write(`data: ${JSON.stringify({ error: { message: "CLI produced no output for 180s and was terminated." } })}\n\n`);
+        } else if (authBroken.has(model)) {
+          res.write(`data: ${JSON.stringify({ error: { message: "Failed to authenticate. API Error: 401 OAuth access token has been revoked." } })}\n\n`);
         } else {
           lastRanModel = model;
           const content = raw.includes("TRIGGER_ATTACH_TEST")
@@ -91,6 +94,7 @@ after(async () => {
 beforeEach(async () => {
   limited.clear();
   timedOut.clear();
+  authBroken.clear();
   received.length = 0;
   // Expire any Abo limits a previous test recorded.
   await abo.markAboLimited(1, Date.now() - 1, null);
@@ -153,6 +157,29 @@ test("Abo 1's CLI hangs (watchdog timeout) → Abo 2 takes over, Abo 1 is NOT ma
   assert.equal(result.abo, 2);
   assert.equal(received.length, 2);
   assert.equal(await abo.getAboLimit(1), null, "a hung process is not a limit — must not be parked");
+});
+
+test("Abo 1's login is revoked → Abo 2 takes over immediately instead of the whole turn dying", async () => {
+  // Regression test for 2026-10-14: Abo 1's OAuth token got revoked while
+  // Abo 2 still had capacity, but the turn aborted outright (an unhandled
+  // throw) before ever trying Abo 2 — the chat then sat on "arbeitet
+  // daran…" with no feedback until the 15-60min stale sweep, instead of
+  // failing over in seconds like the CLI does.
+  authBroken.add("anthropic/claude-sonnet-5");
+  const result = await runTurn("login kaputt");
+  assert.equal(result.abo, 2);
+  assert.equal(received.length, 2);
+  const parked = await abo.getAboLimit(1);
+  assert.ok(parked, "Abo 1 is parked briefly so a message burst doesn't retry the dead login every time");
+  assert.match(parked!.hint ?? "", /revoked/i);
+});
+
+test("both Abos down (Abo 1 revoked, Abo 2 rate-limited) → BothAbosLimitedError, not a silent hang", async () => {
+  authBroken.add("anthropic/claude-sonnet-5");
+  limited.add("claude-cli2/claude-sonnet-5");
+  await assert.rejects(runTurn("beide tot"), (err: unknown) => err instanceof turn.BothAbosLimitedError);
+  assert.equal((await limitState.getClaudeLimit()).limited, true);
+  await limitState.clearClaudeLimit();
 });
 
 test("a known-limited Abo is skipped without another request", async () => {

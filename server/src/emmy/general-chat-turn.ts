@@ -5,6 +5,7 @@ import {
   waitForGatewayHealthy,
   isRateLimitError,
   isBackendTimeoutError,
+  isAuthError,
   fetchSessionModel,
 } from "../openclaw/openclaw-chat-completions.js";
 import { getModelOverride } from "../system/model-override.js";
@@ -45,8 +46,15 @@ import { splitOptionMarkers } from "./emmy-options.js";
  *    and the scheduler resends automatically once one Abo is back.
  */
 
+/** One Abo's own reset-time reading, for the "both limited" banner/note — see bothLimitedNote. */
+export interface AboLimitHint {
+  abo: AboId;
+  hint: string | null;
+  untilMs: number;
+}
+
 export class BothAbosLimitedError extends Error {
-  constructor(readonly expectedBackAt: number, readonly hints: string[]) {
+  constructor(readonly expectedBackAt: number, readonly hints: AboLimitHint[]) {
     super("Beide Claude-Abos sind am Limit");
   }
 }
@@ -137,17 +145,17 @@ export async function runGeneralChatTurn(opts: {
   const preferred: AboId = aboOfModel(await getModelOverride()) ?? 1;
   const previous = await getLastAnsweredAbo();
 
-  const limitedHints: string[] = [];
+  const perAboHints: AboLimitHint[] = [];
   let earliestBack = Number.POSITIVE_INFINITY;
-  const noteLimited = (until: number, hint: string | null) => {
+  const noteLimited = (abo: AboId, until: number, hint: string | null) => {
     earliestBack = Math.min(earliestBack, until);
-    if (hint) limitedHints.push(hint);
+    perAboHints.push({ abo, hint, untilMs: until });
   };
 
   for (const abo of [preferred, otherAbo(preferred)] as AboId[]) {
     const known = await getAboLimit(abo);
     if (known) {
-      noteLimited(Date.parse(known.until), known.hint);
+      noteLimited(abo, Date.parse(known.until), known.hint);
       continue;
     }
 
@@ -161,13 +169,26 @@ export async function runGeneralChatTurn(opts: {
         const hint = (err as Error).message;
         const until = expiryFromHint(hint);
         await markAboLimited(abo, until, hint);
-        noteLimited(until, hint);
+        noteLimited(abo, until, hint);
         console.error(`[emmy] Abo ${abo} at its limit (${hint}), trying the other one`);
         continue;
       }
       if (isBackendTimeoutError(err)) {
         // Not a limit — don't mark/park it, just try the other Abo's process.
         console.error(`[emmy] Abo ${abo}'s CLI process hung (${(err as Error).message}), trying the other one`);
+        continue;
+      }
+      if (isAuthError(err)) {
+        // Login broken (revoked/expired token), not a quota limit — won't
+        // clear on its own, but still park it briefly (like a limit) so a
+        // burst of messages doesn't retry a doomed login every single time,
+        // and so bothLimitedNote can tell Aaron it's an auth problem, not a
+        // "just wait" quota one. The other Abo is tried immediately below.
+        const hint = (err as Error).message;
+        const until = Date.now() + 5 * 60_000;
+        await markAboLimited(abo, until, hint);
+        noteLimited(abo, until, hint);
+        console.error(`[emmy] Abo ${abo}'s login is broken (${hint}), trying the other one`);
         continue;
       }
       throw err;
@@ -225,11 +246,32 @@ export async function runGeneralChatTurn(opts: {
   }
 
   const back = Number.isFinite(earliestBack) ? earliestBack : expiryFromHint(undefined);
-  await markBothClaudeAbosLimited(limitedHints[0] ?? null, back);
-  throw new BothAbosLimitedError(back, limitedHints);
+  await markBothClaudeAbosLimited(perAboHints, back);
+  throw new BothAbosLimitedError(back, perAboHints);
 }
 
 /** Aaron-facing text for the pause, with the expected time both are back. */
+/** "Abo 1 ab ca. 14:30, Abo 2 ab ca. 16:00" — both, each with its own reset time, instead of just the earlier one. */
+function formatBothAboResets(hints: AboLimitHint[]): string {
+  const byAbo = new Map(hints.map((h) => [h.abo, h]));
+  const parts: string[] = [];
+  for (const abo of [1, 2] as AboId[]) {
+    const h = byAbo.get(abo);
+    if (!h) {
+      parts.push(`Abo ${abo} ohne genaue Zeitangabe`);
+    } else if (isAuthError(h.hint ? new Error(h.hint) : undefined)) {
+      // An auth failure has no real "reset time" — the 5-minute retry window
+      // in the catch block above is just a re-check cadence, saying so would
+      // wrongly read as a known recovery time.
+      parts.push(`Abo ${abo} braucht einen neuen Login (nicht nur ausgelastet)`);
+    } else {
+      parts.push(`Abo ${abo} ab ca. ${formatClock(h.untilMs)}`);
+    }
+  }
+  return parts.join(", ");
+}
+
 export function bothLimitedNote(err: BothAbosLimitedError): string {
-  return `Beide Claude-Abos sind gerade am Limit — das erste ist voraussichtlich ab ca. ${formatClock(err.expectedBackAt)} wieder frei. Deine Nachricht ist gespeichert: Ich schicke sie automatisch los, sobald eins frei ist (ich prüfe alle ~15 Minuten), und antworte dann hier. Du musst nichts nochmal schreiben.`;
+  const resets = err.hints.length > 0 ? formatBothAboResets(err.hints) : `voraussichtlich ab ca. ${formatClock(err.expectedBackAt)} wieder frei`;
+  return `Beide Claude-Abos sind gerade am Limit — ${resets}. Deine Nachricht ist gespeichert: ich schicke sie automatisch los, sobald eins frei ist (genau zur genannten Zeit, zusätzlich alle ~15 Minuten zur Sicherheit), und antworte dann hier. Du musst nichts nochmal schreiben.`;
 }

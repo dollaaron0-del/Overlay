@@ -84,7 +84,7 @@ after(async () => {
 });
 
 test("markBothClaudeAbosLimited schedules a precise resume check that fires on its own, without waiting for the 15min poll", async () => {
-  await limitState.markBothClaudeAbosLimited("resets soon (test)", Date.now() + 50);
+  await limitState.markBothClaudeAbosLimited([{ abo: 1, hint: "resets soon (test)", untilMs: Date.now() + 50 }], Date.now() + 50);
   assert.equal((await limitState.getClaudeLimit()).limited, true);
 
   // schedulePreciseResumeCheck adds a fixed 2s buffer on top of the given
@@ -107,7 +107,7 @@ test("clearClaudeLimit cancels a still-pending precise check instead of leaving 
     claudeLimitPausedAt: new Date().toISOString(),
     claudeLimitPendingFrom: new Date().toISOString(),
   });
-  await limitState.markBothClaudeAbosLimited("resets later (test)", Date.now() + 10_000);
+  await limitState.markBothClaudeAbosLimited([{ abo: 1, hint: "resets later (test)", untilMs: Date.now() + 10_000 }], Date.now() + 10_000);
   await limitState.clearClaudeLimit();
 
   await new Promise((r) => setTimeout(r, 300));

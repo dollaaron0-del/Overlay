@@ -23,6 +23,13 @@ const FILE = path.join(process.cwd(), "data", "claude-limit.json");
 const DEFAULT_TTL_MS = 60 * 60 * 1000;
 const MAX_TTL_MS = 8 * 60 * 60 * 1000;
 
+/** One Abo's own reset time, for the "both limited" banner — see markBothClaudeAbosLimited. */
+export interface PerAboLimitHint {
+  abo: 1 | 2;
+  hint: string | null;
+  untilMs: number;
+}
+
 export interface ClaudeLimitState {
   limited: boolean;
   /** ISO timestamp the limit was first detected, or null. */
@@ -31,9 +38,18 @@ export interface ClaudeLimitState {
   resetHint: string | null;
   /** ISO timestamp this state stops being trusted and a fresh probe is allowed. */
   expiresAt: string | null;
+  /**
+   * Set only by markBothClaudeAbosLimited (not by the single-Abo
+   * noteAnsweredModel path below, which only ever concerns one Abo already
+   * answering on a fallback) — each Abo's own reset time, so the "both
+   * limited" banner can say when *each* comes back instead of just the
+   * earlier of the two (Aaron, 2026-10-12: "da steht nicht von beiden abos
+   * drin wann sie wieder zurückgesetzt werden").
+   */
+  perAboHints?: PerAboLimitHint[];
 }
 
-const CLEAR: ClaudeLimitState = { limited: false, since: null, resetHint: null, expiresAt: null };
+const CLEAR: ClaudeLimitState = { limited: false, since: null, resetHint: null, expiresAt: null, perAboHints: undefined };
 let state: ClaudeLimitState = { ...CLEAR };
 
 /**
@@ -93,6 +109,7 @@ async function ensureLoaded(): Promise<void> {
         since: typeof parsed.since === "string" ? parsed.since : null,
         resetHint: typeof parsed.resetHint === "string" ? parsed.resetHint : null,
         expiresAt: typeof parsed.expiresAt === "string" ? parsed.expiresAt : null,
+        perAboHints: Array.isArray(parsed.perAboHints) ? parsed.perAboHints : undefined,
       };
     }
   } catch {
@@ -227,17 +244,20 @@ export function getClaudeLimitSync(): ClaudeLimitState {
 }
 
 /**
- * General chat: both subscriptions answered with a rate limit. `expiresAtMs`
- * is when the earlier of the two is expected back — the resume tick probes
- * again from then on.
+ * General chat: both subscriptions stopped answering (rate limit and/or a
+ * broken login). `expiresAtMs` is when the earlier of the two is expected
+ * back — the resume tick probes again from then on. `perAboHints` keeps each
+ * Abo's own reason/reset time so the "both down" banner can report them
+ * individually instead of collapsing to one combined guess.
  */
-export async function markBothClaudeAbosLimited(resetHint: string | null, expiresAtMs: number): Promise<void> {
+export async function markBothClaudeAbosLimited(perAboHints: PerAboLimitHint[], expiresAtMs: number): Promise<void> {
   await ensureLoaded();
   state = {
     limited: true,
     since: state.limited && state.since ? state.since : new Date().toISOString(),
-    resetHint,
+    resetHint: perAboHints.find((h) => h.hint)?.hint ?? null,
     expiresAt: new Date(expiresAtMs).toISOString(),
+    perAboHints,
   };
   await persist();
   schedulePreciseResumeCheck(expiresAtMs);

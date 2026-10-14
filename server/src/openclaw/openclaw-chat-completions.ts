@@ -88,6 +88,23 @@ export function isBackendTimeoutError(err: unknown): boolean {
 }
 
 /**
+ * True when the Abo's own Claude login is broken outright (revoked/expired
+ * OAuth token) rather than just out of quota. Not something that clears
+ * itself on a timer, but the other Abo is a fully independent account/
+ * process, so — same as isBackendTimeoutError — it's still worth trying
+ * immediately rather than failing the whole turn on this one Abo (2026-10-14:
+ * Abo 1's token was revoked mid-day; without this check that aborted the
+ * general-chat turn before Abo 2 — still healthy — ever got a chance, and
+ * the chat just sat on "arbeitet daran…" until the stale-sweep notice ~15-60
+ * minutes later instead of failing over in seconds like the CLI does).
+ */
+export function isAuthError(err: unknown): boolean {
+  return /oauth access token has been revoked|401|authentication_error|couldn't sign in|failed to authenticate/i.test(
+    (err as Error | undefined)?.message ?? "",
+  );
+}
+
+/**
  * True when the Gateway actually ran the model chain and it failed on the
  * turn itself (output cap, context overflow, whole chain down) — as opposed
  * to the transport breaking. Resending the same turn over the hooks path
@@ -98,7 +115,7 @@ export function isBackendTimeoutError(err: unknown): boolean {
  * shown in the chat instead of retried.
  */
 export function isModelTurnFailure(err: unknown): boolean {
-  return /output exceeded limit|all models failed|FallbackSummaryError|context.?(length|window|overflow)|prompt is too long|too many tokens/i.test(
+  return /output exceeded limit|all models failed|FallbackSummaryError|context.?(length|window|overflow)|prompt is too long|too many tokens|oauth access token has been revoked|couldn't sign in|failed to authenticate/i.test(
     (err as Error | undefined)?.message ?? "",
   );
 }
@@ -114,6 +131,9 @@ export function modelFailureNote(reason: string): string {
   }
   if (/rate.?limit|session limit|usage limit|hit your .*limit/i.test(reason)) {
     return `Deine Nachricht ist gespeichert, aber der Turn ist abgebrochen: Beide Claude-Abos waren gerade am Limit. Schreib nochmal, sobald eins wieder frei ist.\n\n(Technisch: ${reason})`;
+  }
+  if (/oauth access token has been revoked|couldn't sign in|failed to authenticate/i.test(reason)) {
+    return `Deine Nachricht ist gespeichert, aber der Turn ist abgebrochen: Die Anmeldung bei Claude ist ungültig/abgelaufen, nicht nur ausgelastet. Neu einloggen (\`openclaw models auth login\`), dann nochmal schreiben.\n\n(Technisch: ${reason})`;
   }
   return `Deine Nachricht ist gespeichert, aber der Turn ist im Modell abgebrochen — nochmal schreiben hilft meist.\n\n(Technisch: ${reason})`;
 }

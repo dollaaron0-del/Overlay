@@ -76,4 +76,13 @@ test("isModelTurnFailure: model-chain failures, not transport or limits", () => 
   assert.equal(mod.isModelTurnFailure(new Error("other side closed")), false);
   assert.equal(mod.isModelTurnFailure(new Error("Gateway chat/completions stream endete ohne Text")), false);
   assert.equal(mod.isModelTurnFailure(new Error("You've hit your session limit · resets 11pm")), false);
+  assert.equal(mod.isModelTurnFailure(new Error("Failed to authenticate. API Error: 401 OAuth access token has been revoked.")), true);
+});
+
+test("isAuthError: a broken login, not a quota limit or a transport blip", () => {
+  assert.equal(mod.isAuthError(new Error("Failed to authenticate. API Error: 401 OAuth access token has been revoked.")), true);
+  assert.equal(mod.isAuthError(new Error("⚠️ Couldn't sign in to the AI service.")), true);
+  assert.equal(mod.isAuthError(new Error("You've hit your session limit · resets 11pm")), false);
+  assert.equal(mod.isAuthError(new Error("CLI produced no output for 180s and was terminated.")), false);
+  assert.equal(mod.isAuthError(undefined), false);
 });
