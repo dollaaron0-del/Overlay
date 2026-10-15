@@ -14,6 +14,7 @@ import { readCpuHealthHistory } from "./cpu-health/cpu-health-store.js";
 import { getNetworkThroughput } from "./network-throughput.js";
 import { getModelStatus } from "./system-models.js";
 import { getModelOverride, setModelOverride, PICKABLE_MODELS } from "./system/model-override.js";
+import { evictHostSession } from "./pty/host-terminal.manager.js";
 import { z } from "zod";
 
 export const systemRouter = Router();
@@ -71,6 +72,26 @@ systemRouter.post("/model-override", async (req, res) => {
   } catch (err) {
     res.status(400).json({ error: "invalid_model", message: (err as Error).message });
   }
+});
+
+// Explicit "close" for a host terminal window, distinct from the pty ws's
+// own "kill" message (the "Neu starten" escape hatch for a wedged shell):
+// that one already tears the session down server-side, but the window's
+// plain "X" button only ever removed it from the browser's own React state
+// — the underlying tmux session (and whatever claude/openclaw CLI was still
+// running in it) was deliberately left alive by pty.ws.ts's ws.on("close")
+// handler, so a dropped connection (iPad backgrounded, tab reload) resumes
+// instead of losing the work. That's right for an implicit disconnect, but
+// wrong for an explicit close: every click on "Server-Terminal schließen"
+// left the shell running forever with nothing pointing back at it, since
+// opening a terminal again always hands out a fresh crypto.randomUUID() id
+// (host-terminal.manager.ts). 27 of these had piled up by 2026-10-15,
+// several hours-old idle `claude`/`openclaw` CLI sessions, with no way for
+// the UI to reattach to any of them — every freshly opened terminal was
+// empty, so nothing Aaron had been doing in an old one could ever continue.
+systemRouter.post("/host-terminal/:id/close", (req, res) => {
+  evictHostSession(req.params.id);
+  res.json({ ok: true });
 });
 
 const MAX_HISTORY_HOURS = 24 * 31;

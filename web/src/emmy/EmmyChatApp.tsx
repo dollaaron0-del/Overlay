@@ -520,13 +520,42 @@ function useTasksPanel(): TasksPanel | null {
  * model-routing.ts + claude-limit-state.ts). Polls the same /api/system/models
  * the "Modelle" widget uses.
  */
+interface ClaudeLimitPerAboHint {
+  abo: 1 | 2;
+  hint: string | null;
+  untilMs: number;
+}
+
+interface ClaudeLimitInfo {
+  since: string;
+  resetHint: string | null;
+  perAboHints?: ClaudeLimitPerAboHint[];
+}
+
+function formatAboClock(ms: number): string {
+  return new Date(ms).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Berlin" });
+}
+
+// Mirrors the backend's formatBothAboResets (general-chat-turn.ts) — both
+// Abos' own reset times, not just the earlier of the two (Aaron, 2026-10-12:
+// "da steht nicht von beiden abos drin wann sie wieder zurückgesetzt werden").
+function formatBothAboResets(hints: ClaudeLimitPerAboHint[]): string {
+  const byAbo = new Map(hints.map((h) => [h.abo, h]));
+  return ([1, 2] as const)
+    .map((abo) => {
+      const h = byAbo.get(abo);
+      return h ? `Abo ${abo} ab ca. ${formatAboClock(h.untilMs)}` : `Abo ${abo} ohne genaue Zeitangabe`;
+    })
+    .join(", ");
+}
+
 function ClaudeLimitBanner() {
-  const [limit, setLimit] = useState<{ since: string; resetHint: string | null } | null>(null);
+  const [limit, setLimit] = useState<ClaudeLimitInfo | null>(null);
   useEffect(() => {
     let alive = true;
     const load = () =>
       api
-        .get<{ claudeLimited: { since: string; resetHint: string | null } | null }>("/api/system/models")
+        .get<{ claudeLimited: ClaudeLimitInfo | null }>("/api/system/models")
         .then((s) => {
           if (alive) setLimit(s.claudeLimited);
         })
@@ -539,11 +568,16 @@ function ClaudeLimitBanner() {
     };
   }, []);
   if (!limit) return null;
+  const resets =
+    limit.perAboHints && limit.perAboHints.length > 0
+      ? formatBothAboResets(limit.perAboHints)
+      : limit.resetHint
+        ? `voraussichtlich wieder ab ${limit.resetHint}`
+        : null;
   return (
     <div className="emmy2-claude-limit" role="status">
-      🔴 Claude ist gerade am Limit
-      {limit.resetHint ? ` — voraussichtlich wieder ab ${limit.resetHint}` : ""}. Der Chat läuft
-      solange auf Gemini; Coding-Aufgaben liefern nur einen Plan, die Umsetzung wartet auf Claude.
+      Beide Claude-Abos sind gerade am Limit{resets ? ` — ${resets}` : ""}. Deine Nachricht ist gespeichert und wird
+      automatisch nachgeschickt, sobald eins wieder frei ist.
     </div>
   );
 }
@@ -580,6 +614,11 @@ export function EmmyChatApp({ onOpenProject }: { onOpenProject?: (projectId: str
   };
   const closeHostTerminal = (id: string) => {
     setHostTerminals((ts) => ts.filter((t) => t.id !== id));
+    // Tell the server this one is actually done, not just hidden — see
+    // system.routes.ts's /host-terminal/:id/close doc comment. Best-effort:
+    // the window closes either way, this just stops the shell behind it
+    // from running forever unseen.
+    void api.post(`/system/host-terminal/${id}/close`).catch(() => undefined);
   };
   const clearHostTerminalPending = (id: string) => {
     setHostTerminals((ts) => ts.map((t) => (t.id === id ? { ...t, pendingSend: null } : t)));

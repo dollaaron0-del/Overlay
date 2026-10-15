@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { config } from "./config.js";
 import { getLastAnsweredModel } from "./emmy/emmy-store.js";
-import { getClaudeLimit } from "./emmy/claude-limit-state.js";
+import { getClaudeLimit, type PerAboLimitHint } from "./emmy/claude-limit-state.js";
 
 /**
  * Feeds the sidebar "Modelle" widget: which model each Emmy lane runs on, and
@@ -50,7 +50,7 @@ export interface ModelStatus {
    * chat degrades to Gemini and "heavy" turns draft a plan only. Null while
    * Claude is available. See claude-limit-state.ts.
    */
-  claudeLimited: { since: string; resetHint: string | null } | null;
+  claudeLimited: { since: string; resetHint: string | null; perAboHints?: PerAboLimitHint[] } | null;
   instance:
     | {
         name: string;
@@ -135,7 +135,9 @@ export async function getModelStatus(): Promise<ModelStatus> {
 
   const limit = await getClaudeLimit();
   const claudeLimited =
-    limit.limited && limit.since ? { since: limit.since, resetHint: limit.resetHint } : null;
+    limit.limited && limit.since
+      ? { since: limit.since, resetHint: limit.resetHint, perAboHints: limit.perAboHints }
+      : null;
 
   const value: ModelStatus = { lanes, lastAnswered, instance, claudeLimited };
   cache = { at: Date.now(), value };
