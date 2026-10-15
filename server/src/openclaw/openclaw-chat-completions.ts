@@ -99,7 +99,7 @@ export function isBackendTimeoutError(err: unknown): boolean {
  * minutes later instead of failing over in seconds like the CLI does).
  */
 export function isAuthError(err: unknown): boolean {
-  return /oauth access token has been revoked|401|authentication_error|couldn't sign in|failed to authenticate/i.test(
+  return /oauth access token has been revoked|authentication_error|couldn't sign in|failed to authenticate/i.test(
     (err as Error | undefined)?.message ?? "",
   );
 }

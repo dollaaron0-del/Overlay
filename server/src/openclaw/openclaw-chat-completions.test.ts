@@ -86,3 +86,7 @@ test("isAuthError: a broken login, not a quota limit or a transport blip", () =>
   assert.equal(mod.isAuthError(new Error("CLI produced no output for 180s and was terminated.")), false);
   assert.equal(mod.isAuthError(undefined), false);
 });
+
+test("isAuthError: a bare gateway-wide 401 (wrong/rotated OPENCLAW_GATEWAY_TOKEN) is not a per-Abo login problem", () => {
+  assert.equal(mod.isAuthError(new Error("Gateway chat/completions returned 401: Unauthorized")), false);
+});
