@@ -123,6 +123,28 @@ test("markBothClaudeAbosLimited schedules a precise resume check that fires on i
   assert.equal(chat?.claudeLimitPausedAt ?? null, null);
 });
 
+test("markBothClaudeAbosLimited: resetHint skips an auth-error hint (not a real reset time) in favor of a real one", async () => {
+  await limitState.markBothClaudeAbosLimited(
+    [
+      { abo: 1, hint: "Failed to authenticate. API Error: 401 OAuth access token has been revoked.", untilMs: Date.now() + 10_000 },
+      { abo: 2, hint: "resets 11pm", untilMs: Date.now() + 10_000 },
+    ],
+    Date.now() + 10_000,
+  );
+  assert.equal((await limitState.getClaudeLimit()).resetHint, "resets 11pm");
+});
+
+test("markBothClaudeAbosLimited: resetHint is null, not an error sentence, when both Abo hints are auth errors", async () => {
+  await limitState.markBothClaudeAbosLimited(
+    [
+      { abo: 1, hint: "Failed to authenticate. API Error: 401 OAuth access token has been revoked.", untilMs: Date.now() + 10_000 },
+      { abo: 2, hint: "⚠️ Couldn't sign in to the AI service.", untilMs: Date.now() + 10_000 },
+    ],
+    Date.now() + 10_000,
+  );
+  assert.equal((await limitState.getClaudeLimit()).resetHint, null);
+});
+
 test("clearClaudeLimit cancels a still-pending precise check instead of leaving a stale one armed", async () => {
   receivedSessionKeys.length = 0;
   // A fresh pause on the same chat, far enough out that it would not have

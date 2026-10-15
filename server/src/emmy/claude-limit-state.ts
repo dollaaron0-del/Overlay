@@ -1,6 +1,7 @@
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { isClaudeModelId } from "./model-routing.js";
+import { isAuthError } from "../openclaw/openclaw-chat-completions.js";
 
 /**
  * Tracks whether Claude (both subscription accounts) is currently rate-limited,
@@ -255,7 +256,15 @@ export async function markBothClaudeAbosLimited(perAboHints: PerAboLimitHint[], 
   state = {
     limited: true,
     since: state.limited && state.since ? state.since : new Date().toISOString(),
-    resetHint: perAboHints.find((h) => h.hint)?.hint ?? null,
+    // Skip auth-error hints here: those are full error sentences (e.g.
+    // "Failed to authenticate. API Error: 401 OAuth access token has been
+    // revoked."), not a reset time — /api/system/models surfaces this
+    // verbatim and both web UI spots (EmmyChatApp, ModelStatusWidget) format
+    // it as "wieder ab <resetHint>", which reads nonsensically for an error
+    // sentence. general-chat-turn.ts's own bothLimitedNote() already handles
+    // the auth case with its own wording; this is only the /api/system/models
+    // field.
+    resetHint: perAboHints.find((h) => h.hint && !isAuthError(new Error(h.hint)))?.hint ?? null,
     expiresAt: new Date(expiresAtMs).toISOString(),
     perAboHints,
   };
