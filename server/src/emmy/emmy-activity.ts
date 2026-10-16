@@ -66,7 +66,14 @@ const staleLimits = new Map<string, number>();
 const staleCategories = new Map<string, EmmyCategory | undefined>();
 let sweeper: NodeJS.Timeout | null = null;
 
-const STALE_NOTICE =
+/**
+ * Also used by emmy-run-watchdog.ts's active Gateway check (same meaning: a
+ * turn went out and nothing ever came back) so the two mechanisms — this
+ * sweep as the last-resort safety net, the watchdog for catching it in
+ * seconds/tens of seconds instead of waiting out the full stale timeout —
+ * read identically to Aaron regardless of which one caught it.
+ */
+export const STALE_NOTICE =
   "Dazu kam keine Antwort zurück — der Turn ist offenbar irgendwo abgebrochen (z. B. alle Modelle/Abos gerade ausgelastet), bevor eine Antwort ankam. Am besten nochmal schreiben, dann probier ich's neu.";
 
 function notifyStale(chatId: string): void {

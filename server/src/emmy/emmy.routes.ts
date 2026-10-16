@@ -25,6 +25,7 @@ import {
   deleteTopicWindow,
 } from "./topic-window-store.js";
 import { listActivities, markWorking, markIdle, isWorking } from "./emmy-activity.js";
+import { watchHookTurn } from "./emmy-run-watchdog.js";
 import {
   classifyTask,
   detectDueAt,
@@ -852,6 +853,12 @@ emmySendRouter.post("/:id/messages", async (req, res) => {
       routedModel,
       manualOverride ? undefined : turnFallbackModel,
     );
+    // Fire-and-return: a resolved call above only means OpenClaw accepted the
+    // turn, not that it will ever answer — see emmy-run-watchdog.ts. Research
+    // keeps its own, more patient watchdog (emmy-scheduler.ts) instead; this
+    // one is tuned for "dead within tens of seconds", which would wrongly
+    // flag a normal multi-hour research run as dead.
+    if (category !== "research") watchHookTurn(chat.id);
   };
 
   if (priorTurnStillRunning) {
