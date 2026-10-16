@@ -591,6 +591,9 @@ export function EmmyChatApp({ onOpenProject }: { onOpenProject?: (projectId: str
   const [draft, setDraft] = useState("");
   const [pending, setPending] = useState<PendingAttachment[]>([]);
   const [sending, setSending] = useState(false);
+  // Which chat currently has a stop request in flight — disables that
+  // specific ActivityBubble's button without touching any other chat's.
+  const [stoppingId, setStoppingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [newTaskTitle, setNewTaskTitle] = useState("");
   const [archiveOpen, setArchiveOpen] = useState(false);
@@ -878,6 +881,21 @@ export function EmmyChatApp({ onOpenProject }: { onOpenProject?: (projectId: str
     }
   };
 
+  const stopChat = async (chatId: string) => {
+    setStoppingId(chatId);
+    try {
+      await api.post(`/api/emmy/chats/${chatId}/stop`);
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? `Abbrechen fehlgeschlagen (${err.message}).`
+          : "Abbrechen fehlgeschlagen.",
+      );
+    } finally {
+      setStoppingId(null);
+    }
+  };
+
   const createTask = async () => {
     const title = newTaskTitle.trim();
     setNewTaskTitle("");
@@ -1075,7 +1093,14 @@ export function EmmyChatApp({ onOpenProject }: { onOpenProject?: (projectId: str
                   onPickOption={(text) => sendOptionPick(m.chatId, text)}
                 />
               ))}
-              {centerActivity && <ActivityBubble activity={centerActivity} now={now} />}
+              {centerActivity && generalChat && (
+                <ActivityBubble
+                  activity={centerActivity}
+                  now={now}
+                  onStop={() => void stopChat(generalChat.id)}
+                  stopping={stoppingId === generalChat.id}
+                />
+              )}
               <div ref={messagesEndRef} />
             </div>
           )}
@@ -1290,7 +1315,14 @@ export function EmmyChatApp({ onOpenProject }: { onOpenProject?: (projectId: str
                   onPickOption={(text) => sendOptionPick(m.chatId, text)}
                 />
               ))}
-              {activeActivity && <ActivityBubble activity={activeActivity} now={now} />}
+              {activeActivity && selectedId && (
+                <ActivityBubble
+                  activity={activeActivity}
+                  now={now}
+                  onStop={() => void stopChat(selectedId)}
+                  stopping={stoppingId === selectedId}
+                />
+              )}
               <div ref={messagesEndRef} />
             </div>
 
@@ -1773,12 +1805,27 @@ function ProgressMeta({
 }
 
 /** Sits where Emmy's next bubble will be: what she's doing, and for how long. */
-function ActivityBubble({ activity, now }: { activity: EmmyActivity; now: number }) {
+function ActivityBubble({
+  activity,
+  now,
+  onStop,
+  stopping,
+}: {
+  activity: EmmyActivity;
+  now: number;
+  onStop: () => void;
+  stopping: boolean;
+}) {
   return (
     <div className="emmy2-bubble emmy2-bubble-emmy emmy2-bubble-working">
       <p>{activity.note}</p>
       <ProgressMeta sourcesSearched={activity.sourcesSearched} knowledgeLevel={activity.knowledgeLevel} />
-      <span className="emmy2-bubble-time">{formatSince(activity.since, now)}</span>
+      <div className="emmy2-bubble-working-foot">
+        <span className="emmy2-bubble-time">{formatSince(activity.since, now)}</span>
+        <button className="emmy2-stop-button" onClick={onStop} disabled={stopping} title="Abbrechen">
+          {stopping ? "Wird abgebrochen…" : "Stop"}
+        </button>
+      </div>
     </div>
   );
 }

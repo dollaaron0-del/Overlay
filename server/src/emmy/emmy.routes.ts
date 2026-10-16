@@ -37,6 +37,7 @@ import type { EmmyCategory, EmmyChat, EmmyMessage, EmmyResearchPhase } from "@ov
 import { sendEmmyHookTurnWithFallback } from "../openclaw/openclaw-webhook.js";
 import { runGeneralChatTurn, BothAbosLimitedError, bothLimitedNote } from "./general-chat-turn.js";
 import { isModelTurnFailure, modelFailureNote } from "../openclaw/openclaw-chat-completions.js";
+import { abortGatewaySession } from "../openclaw/openclaw-session-control.js";
 import { saveEmmyAttachments, attachmentsDir } from "./emmy-attachments.js";
 import { resolveSafePath, UnsafePathError } from "../files/safe-path.js";
 import { indexMessageForMemory, retrieveMemory, purgeMessagesFromMemory } from "./emmy-memory.js";
@@ -249,6 +250,36 @@ emmyRouter.delete("/chats/:id", async (req, res) => {
   markIdle(req.params.id);
   await broadcastChats();
   res.json({ ok: true, archived: true, cleared: req.params.id === GENERAL_CHAT_ID });
+});
+
+/**
+ * Aborts the chat's currently running Gateway turn (both dispatch paths use
+ * the same per-chat sessionKey, see sessionKeyFor). Checked against
+ * isWorking(), not just attempted blindly: a stop on an already-idle chat
+ * must not conjure up an "Abgebrochen…" message for a turn that already
+ * finished and answered on its own.
+ */
+emmyRouter.post("/chats/:id/stop", async (req, res) => {
+  const chat = await getChat(req.params.id);
+  if (!chat) {
+    res.status(404).json({ error: "not_found" });
+    return;
+  }
+  if (!isWorking(chat.id)) {
+    res.status(409).json({ error: "not_working" });
+    return;
+  }
+  try {
+    await abortGatewaySession(sessionKeyFor(chat.id));
+  } catch (err) {
+    console.error(`[emmy] stop for chat ${chat.id} failed: ${(err as Error).message}`);
+    res.status(502).json({ error: "stop_failed", message: (err as Error).message });
+    return;
+  }
+  markIdle(chat.id);
+  const note = await appendMessage(chat.id, "emmy", "Abgebrochen auf deinen Wunsch.");
+  publishEmmyMessage(note);
+  res.json({ ok: true });
 });
 
 // ---- archive ----------------------------------------------------------------

@@ -1787,6 +1787,28 @@ button.active {
   opacity: 0.65;
 }
 
+.emmy2-bubble-working-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.emmy2-stop-button {
+  background: var(--c-surface);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-md);
+  color: var(--c-text);
+  padding: var(--space-1) var(--space-2);
+  font-family: inherit;
+  font-size: var(--fs-xs);
+  font-style: normal;
+  white-space: nowrap;
+}
+
+.emmy2-stop-button:disabled {
+  opacity: 0.5;
+}
+
 .emmy2-bubble-emmy {
   align-self: flex-start;
   background: var(--c-surface-2);
