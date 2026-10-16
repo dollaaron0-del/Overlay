@@ -1,49 +1,134 @@
-import { request } from "undici";
+import { WebSocket } from "ws";
+import { randomUUID } from "node:crypto";
 import { config } from "../config.js";
 
 /**
- * Cancels the Gateway's active turn(s) for `sessionKey` via the `sessions`
- * tool's `stop` action (POST /tools/invoke) — not a WebSocket RPC call.
- * `sessions.abort` itself is a protocol RPC method with no direct HTTP
- * exposure (confirmed against docs/gateway/protocol/rpc-session-control.md
- * and the admin-http-rpc plugin's method allowlist, which doesn't include
- * it), but the `sessions` *tool* wraps it and — like `sessions_list`
- * (openclaw-session-status.ts) and `session_status`
- * (openclaw-chat-completions.ts) — is reachable the same way every other
- * tool call in this file is: a direct /tools/invoke POST, no separate WS
- * client needed.
+ * Cancels the Gateway's active turn(s) for `sessionKey` via the `sessions.abort`
+ * protocol RPC method, over a one-shot WebSocket connection — not /tools/invoke.
  *
- * The request deliberately omits the top-level `sessionKey` field (unlike
- * fetchSessionModel's session_status call): that field sets the *calling*
- * session's context for the tool, and the `sessions` tool's `stop` action
- * refuses to target its own calling session ("use stop for another
- * session" — src/agents/tools/sessions-tool.ts, isRequesterSession). Leaving
- * it unset resolves the context to the agent's unrelated main session, so
- * the real target (passed in `args.sessionKey`) is never mistaken for it.
+ * Tried /tools/invoke with the `sessions` tool's `stop` action first (same
+ * surface openclaw-session-status.ts already uses for sessions_list): it
+ * exists and takes exactly this shape, but its handler
+ * (captureSessionStopCaller in openclaw's sessions-tool-control.ts) requires
+ * an "admitted in-process Gateway caller" — i.e. the tool call has to come
+ * from inside a live agent turn actually running in that Gateway process.
+ * A bare HTTP /tools/invoke POST doesn't originate one, so every attempt
+ * failed with "Session stop requires its admitted in-process Gateway caller"
+ * (confirmed live, 2026-10-16), regardless of auth. The underlying
+ * `sessions.abort` RPC method has no such restriction — it's the same call
+ * the Control UI's own Stop button makes
+ * (docs/web/control-ui/chat.md) — so this talks to it directly.
  *
- * `clearQueued: true` (the tool's own default) also drops any follow-up
- * Overlay queued on this session, so a stop really stops everything in
- * flight for this chat, not just the current model call.
+ * Auth: `client.mode: "backend"` + `client.id: "gateway-client"` on a direct
+ * loopback connection is documented (docs/gateway/protocol/handshake.md,
+ * "Trusted local backend clients") to accept the shared gateway token without
+ * device pairing — no device identity/signing needed, unlike a normal
+ * operator client.
  */
-export async function abortGatewaySession(sessionKey: string): Promise<void> {
+
+const CONNECT_TIMEOUT_MS = 8_000;
+const RPC_TIMEOUT_MS = 10_000;
+
+function gatewayWsUrl(): string {
+  const url = new URL(config.OPENCLAW_CHAT_COMPLETIONS_URL);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  url.pathname = "/";
+  url.search = "";
+  url.hash = "";
+  return url.toString();
+}
+
+interface GatewayResponseFrame {
+  type: string;
+  id?: string;
+  ok?: boolean;
+  payload?: unknown;
+  error?: { code?: string; message?: string };
+}
+
+/** One-shot connect + single RPC call + disconnect; not a kept-open client. */
+function callGatewayRpc(method: string, params: unknown): Promise<unknown> {
   if (!config.OPENCLAW_GATEWAY_TOKEN) {
-    throw new Error("OPENCLAW_GATEWAY_TOKEN ist nicht konfiguriert");
+    return Promise.reject(new Error("OPENCLAW_GATEWAY_TOKEN ist nicht konfiguriert"));
   }
-  const res = await request(new URL("/tools/invoke", config.OPENCLAW_CHAT_COMPLETIONS_URL).toString(), {
-    method: "POST",
-    headersTimeout: 10_000,
-    bodyTimeout: 10_000,
-    headers: {
-      "content-type": "application/json",
-      authorization: `Bearer ${config.OPENCLAW_GATEWAY_TOKEN}`,
-    },
-    body: JSON.stringify({
-      tool: "sessions",
-      args: { action: "stop", sessionKey, clearQueued: true },
-    }),
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(gatewayWsUrl());
+    const connectId = randomUUID();
+    const callId = randomUUID();
+    let settled = false;
+
+    const timer = setTimeout(
+      () => fail(new Error(`Gateway WS RPC timed out (${method})`)),
+      CONNECT_TIMEOUT_MS + RPC_TIMEOUT_MS,
+    );
+
+    function fail(err: Error): void {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      ws.terminate();
+      reject(err);
+    }
+    function succeed(result: unknown): void {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      ws.close();
+      resolve(result);
+    }
+
+    ws.on("error", (err) => fail(err instanceof Error ? err : new Error(String(err))));
+    ws.on("close", () => fail(new Error("Gateway WS connection closed before the RPC call completed")));
+    ws.on("open", () => {
+      ws.send(
+        JSON.stringify({
+          type: "req",
+          id: connectId,
+          method: "connect",
+          params: {
+            minProtocol: 4,
+            maxProtocol: 4,
+            client: { id: "gateway-client", version: "1.0.0", platform: "linux", mode: "backend" },
+            role: "operator",
+            scopes: ["operator.write"],
+            caps: [],
+            commands: [],
+            permissions: {},
+            auth: { token: config.OPENCLAW_GATEWAY_TOKEN },
+          },
+        }),
+      );
+    });
+    ws.on("message", (raw) => {
+      let frame: GatewayResponseFrame;
+      try {
+        frame = JSON.parse(raw.toString());
+      } catch {
+        return;
+      }
+      // Ignore everything that isn't a response to one of our two requests —
+      // notably the unsolicited pre-connect `connect.challenge` event, which
+      // this plain shared-token auth (no device signature) never needs.
+      if (frame.type !== "res") return;
+      if (frame.id === connectId) {
+        if (!frame.ok) {
+          fail(new Error(frame.error?.message || "Gateway connect handshake fehlgeschlagen"));
+          return;
+        }
+        ws.send(JSON.stringify({ type: "req", id: callId, method, params }));
+        return;
+      }
+      if (frame.id === callId) {
+        if (!frame.ok) {
+          fail(new Error(frame.error?.message || `Gateway RPC ${method} fehlgeschlagen`));
+          return;
+        }
+        succeed(frame.payload);
+      }
+    });
   });
-  const body = (await res.body.json().catch(() => null)) as { ok?: boolean; error?: { message?: string } } | null;
-  if (res.statusCode < 200 || res.statusCode >= 300 || !body?.ok) {
-    throw new Error(body?.error?.message || `Gateway tools/invoke sessions.stop returned ${res.statusCode}`);
-  }
+}
+
+export async function abortGatewaySession(sessionKey: string): Promise<void> {
+  await callGatewayRpc("sessions.abort", { key: sessionKey, clearQueued: true });
 }
