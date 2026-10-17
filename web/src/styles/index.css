@@ -3052,13 +3052,16 @@ button.active {
   padding: var(--space-2);
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  /* Enger als vorher (Aaron, 17.10.: Sidebar soll möglichst ohne Scrollen
+     aufs Bildschirm passen) -- spart ein paar Zehner-Pixel zwischen den
+     Abschnitten, ohne einen davon wegzunehmen. */
+  gap: var(--space-2);
 }
 
 .emmy2-sidebar-section {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--space-1);
 }
 
 .emmy2-sidebar-section h4 {
