@@ -2964,12 +2964,12 @@ button.active {
   z-index: 30;
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
-  padding: var(--space-1) var(--space-2);
+  justify-content: center;
+  /* Dezenter: nur noch das Icon, kein "Emmy"-Label (Aaron, 17.10.). */
+  padding: var(--space-1);
   background: transparent;
   border: none;
   color: var(--c-text-3);
-  font-size: var(--fs-sm);
 }
 
 .emmy2-sidebar-trigger:hover {

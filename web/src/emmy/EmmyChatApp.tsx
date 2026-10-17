@@ -1078,7 +1078,6 @@ export function EmmyChatApp({ onOpenProject }: { onOpenProject?: (projectId: str
         title="Übersicht (Strg+B)"
       >
         <IconSidebar size={15} />
-        <span>Emmy</span>
       </button>
       <EmmySidebar
         open={sidebarOpen}
