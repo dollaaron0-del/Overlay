@@ -2697,6 +2697,40 @@ button.active {
   font-style: italic;
 }
 
+/* Live /v1/chat/completions text replaces the single-line note layout above
+   with a normal block flow — the reply can be arbitrarily long. */
+.emmy2-bubble-working-stream {
+  display: block;
+  font-style: normal;
+  color: var(--c-text);
+}
+
+.emmy2-bubble-working-stream .emmy2-bubble-working-foot {
+  margin-top: var(--space-2);
+}
+
+.emmy2-stream-cursor {
+  display: inline-block;
+  width: 0.5em;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  background: currentColor;
+  animation: emmy2-stream-cursor-blink 1s steps(1) infinite;
+}
+
+@keyframes emmy2-stream-cursor-blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .emmy2-stream-cursor {
+    animation: none;
+  }
+}
+
 .emmy2-bubble-working p {
   margin: 0;
   font-style: normal;

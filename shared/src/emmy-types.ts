@@ -259,4 +259,17 @@ export type EmmyServerMessage =
   | { type: "topic-windows"; topicWindows: EmmyTopicWindow[] }
   /** A chat's live history was archived and blanked (the general chat after
       /neu or a research/check spin-off) — clients drop their local copy. */
-  | { type: "chat-cleared"; chatId: string };
+  | { type: "chat-cleared"; chatId: string }
+  /**
+   * Live /v1/chat/completions streaming (general chat only, see
+   * openclaw-chat-completions.ts/general-chat-turn.ts). A turn's text arrives
+   * as zero or more `stream-chunk` deltas between one `stream-reset` (also
+   * sent again on an Abo switch or a gateway-restart retry, since each of
+   * those starts a fresh upstream request) and one `stream-end` — the client
+   * accumulates chunks client-side into a provisional bubble and drops it
+   * once `stream-end` arrives (the real, persisted reply comes separately as
+   * a normal `message` event, already cleaned of ATTACH:/OPTIONS: markers).
+   */
+  | { type: "stream-reset"; chatId: string }
+  | { type: "stream-chunk"; chatId: string; delta: string }
+  | { type: "stream-end"; chatId: string };

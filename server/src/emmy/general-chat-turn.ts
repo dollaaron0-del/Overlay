@@ -22,7 +22,8 @@ import {
 } from "./abo-state.js";
 import { expiryFromHint, clearClaudeLimit, markBothClaudeAbosLimited } from "./claude-limit-state.js";
 import { appendMessage } from "./emmy-store.js";
-import { publishEmmyMessage } from "./emmy-bus.js";
+import { publishEmmyMessage, publishEmmyStream } from "./emmy-bus.js";
+import { markWorking } from "./emmy-activity.js";
 import { indexMessageForMemory } from "./emmy-memory.js";
 import { splitAttachMarkers } from "./emmy-attachments.js";
 import { splitOptionMarkers } from "./emmy-options.js";
@@ -105,9 +106,10 @@ async function sendSurvivingRestart(
   message: string,
   model: string,
   onGatewayRestart?: () => void,
+  onDelta?: (delta: string) => void,
 ): Promise<{ text: string }> {
   try {
-    return await sendEmmyChatCompletionsTurn(sessionKey, message, model);
+    return await sendEmmyChatCompletionsTurn(sessionKey, message, model, onDelta);
   } catch (err) {
     // Gateway restarted under this turn (or was mid-restart when it went
     // out): wait for it and resend once instead of surfacing "fetch failed".
@@ -121,6 +123,7 @@ async function sendSurvivingRestart(
       sessionKey,
       `[Overlay-Hinweis: Das Gateway wurde während des vorigen Versuchs zu dieser Nachricht neu gestartet, der Turn ist abgebrochen. Prüfe kurz, was davon schon erledigt ist, bevor du etwas doppelt machst.]\n\n${message}`,
       model,
+      onDelta,
     );
   }
 }
@@ -132,6 +135,13 @@ export interface GeneralChatTurnResult {
   model: string;
 }
 
+/**
+ * Thin wrapper around the real implementation below: a `stream-end` frame has
+ * to go out over every single exit path (normal reply, BothAbosLimitedError,
+ * an unhandled rethrow) so the browser's provisional streaming bubble never
+ * gets stuck — a `finally` here is simpler and harder to miss a case on than
+ * repeating the publish call at each return/throw site inside the loop.
+ */
 export async function runGeneralChatTurn(opts: {
   chatId: string;
   chatTitle: string;
@@ -139,6 +149,21 @@ export async function runGeneralChatTurn(opts: {
   /** Fully built completions message (buildEmmyChatCompletionsMessage). */
   message: string;
   /** Chat messages BEFORE the one(s) this turn answers, oldest first. */
+  history: EmmyMessage[];
+  onGatewayRestart?: () => void;
+}): Promise<GeneralChatTurnResult> {
+  try {
+    return await runGeneralChatTurnInner(opts);
+  } finally {
+    publishEmmyStream({ type: "stream-end", chatId: opts.chatId });
+  }
+}
+
+async function runGeneralChatTurnInner(opts: {
+  chatId: string;
+  chatTitle: string;
+  sessionKey: string;
+  message: string;
   history: EmmyMessage[];
   onGatewayRestart?: () => void;
 }): Promise<GeneralChatTurnResult> {
@@ -161,9 +186,45 @@ export async function runGeneralChatTurn(opts: {
 
     const requestedModel = ABO_MODELS[abo];
     const missed = await handoverFor(opts.chatId, abo, opts.history);
+
+    // Fresh upstream request about to start — any chunks already streamed
+    // from an earlier abo attempt or a pre-restart partial response no
+    // longer belong to this one, so the browser's provisional bubble resets
+    // here, not just once per runGeneralChatTurn call.
+    publishEmmyStream({ type: "stream-reset", chatId: opts.chatId });
+    let sawFirstDelta = false;
+    // Kicked off on the turn's first content delta (see onDelta below) and
+    // awaited once the stream itself finishes, instead of only being started
+    // afterward — a model is already selected and generating by the time any
+    // text comes back, so by the time the full reply text is in, this lookup
+    // has almost always already resolved in the background. Previously this
+    // ran strictly after the whole turn, adding its own (up to 10s timeout)
+    // delay on top of an already-finished reply before anything showed up —
+    // now its latency is hidden behind the generation time users already
+    // watch play out live via the stream-chunk events below.
+    let modelLookup: Promise<string | undefined> | null = null;
+    const onDelta = (delta: string) => {
+      if (!sawFirstDelta) {
+        sawFirstDelta = true;
+        // General chat only ever carries category=undefined — see
+        // emmy-activity.ts's staleMsFor doc comment.
+        markWorking(opts.chatId, "Emmy schreibt die Antwort…", undefined, undefined);
+        modelLookup = fetchSessionModel(opts.sessionKey);
+      }
+      publishEmmyStream({ type: "stream-chunk", chatId: opts.chatId, delta });
+    };
+    const onGatewayRestart = () => {
+      publishEmmyStream({ type: "stream-reset", chatId: opts.chatId });
+      sawFirstDelta = false;
+      // The session is restarting — any lookup already in flight described
+      // the pre-restart run, not the retry about to start.
+      modelLookup = null;
+      opts.onGatewayRestart?.();
+    };
+
     let text: string;
     try {
-      ({ text } = await sendSurvivingRestart(opts.sessionKey, withHandover(opts.message, missed), requestedModel, opts.onGatewayRestart));
+      ({ text } = await sendSurvivingRestart(opts.sessionKey, withHandover(opts.message, missed), requestedModel, onGatewayRestart, onDelta));
     } catch (err) {
       if (isRateLimitError(err)) {
         const hint = (err as Error).message;
@@ -194,7 +255,7 @@ export async function runGeneralChatTurn(opts: {
       throw err;
     }
 
-    const answeredModel = (await fetchSessionModel(opts.sessionKey)) ?? requestedModel;
+    const answeredModel = (modelLookup ? await modelLookup : undefined) ?? requestedModel;
     const answeredAbo = aboOfModel(answeredModel) ?? abo;
     if (answeredAbo !== abo) {
       // The Gateway fell back on its own — the requested Abo was at its limit.

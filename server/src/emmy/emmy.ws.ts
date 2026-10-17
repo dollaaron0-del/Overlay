@@ -7,6 +7,7 @@ import {
   subscribeToEmmyActivity,
   subscribeToEmmyTopicWindows,
   subscribeToEmmyChatCleared,
+  subscribeToEmmyStream,
 } from "./emmy-bus.js";
 import { listActivities } from "./emmy-activity.js";
 import { listTopicWindows } from "./topic-window-store.js";
@@ -33,11 +34,13 @@ export function handleEmmyConnection(ws: WebSocket): void {
     send({ type: "topic-windows", topicWindows }),
   );
   const unsubChatCleared = subscribeToEmmyChatCleared((chatId) => send({ type: "chat-cleared", chatId }));
+  const unsubStream = subscribeToEmmyStream((event) => send(event));
   ws.on("close", () => {
     unsubMessages();
     unsubChats();
     unsubActivity();
     unsubTopicWindows();
     unsubChatCleared();
+    unsubStream();
   });
 }

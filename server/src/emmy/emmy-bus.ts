@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import type { EmmyActivity, EmmyChat, EmmyMessage, EmmyTopicWindow } from "@overlay/shared";
+import type { EmmyActivity, EmmyChat, EmmyMessage, EmmyServerMessage, EmmyTopicWindow } from "@overlay/shared";
 
 // In-process pub/sub so every open /ws/emmy connection (e.g. two tabs, or the
 // kiosk plus the iPad) sees new messages and chat-list changes live — same
@@ -11,6 +11,10 @@ const CHATS_CHANNEL = "chats";
 const ACTIVITY_CHANNEL = "activity";
 const TOPIC_WINDOWS_CHANNEL = "topic-windows";
 const CHAT_CLEARED_CHANNEL = "chat-cleared";
+const STREAM_CHANNEL = "stream";
+
+/** The three /v1/chat/completions streaming frames — see emmy-types.ts's EmmyServerMessage doc comment. */
+export type EmmyStreamEvent = Extract<EmmyServerMessage, { type: "stream-reset" | "stream-chunk" | "stream-end" }>;
 
 export function publishEmmyMessage(message: EmmyMessage): void {
   emitter.emit(MESSAGE_CHANNEL, message);
@@ -60,4 +64,13 @@ export function subscribeToEmmyTopicWindows(
 ): () => void {
   emitter.on(TOPIC_WINDOWS_CHANNEL, onTopicWindows);
   return () => emitter.off(TOPIC_WINDOWS_CHANNEL, onTopicWindows);
+}
+
+export function publishEmmyStream(event: EmmyStreamEvent): void {
+  emitter.emit(STREAM_CHANNEL, event);
+}
+
+export function subscribeToEmmyStream(onEvent: (event: EmmyStreamEvent) => void): () => void {
+  emitter.on(STREAM_CHANNEL, onEvent);
+  return () => emitter.off(STREAM_CHANNEL, onEvent);
 }

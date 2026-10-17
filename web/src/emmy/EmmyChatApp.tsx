@@ -588,6 +588,13 @@ export function EmmyChatApp({ onOpenProject }: { onOpenProject?: (projectId: str
   const [messagesByChat, setMessagesByChat] = useState<Record<string, EmmyMessage[]>>({});
   const [loadedChats, setLoadedChats] = useState<Set<string>>(new Set());
   const [activities, setActivities] = useState<EmmyActivity[]>([]);
+  // Live /v1/chat/completions text, general chat only — accumulated client-
+  // side from "stream-chunk" frames between a "stream-reset" and the
+  // "stream-end" that follows the turn's outcome either way (see
+  // EmmyServerMessage's doc comment in emmy-types.ts). A chatId present with
+  // "" means a turn just started streaming but no delta has landed yet;
+  // absent means nothing is streaming for that chat right now.
+  const [streamingByChat, setStreamingByChat] = useState<Record<string, string>>({});
   const [draft, setDraft] = useState("");
   const [pending, setPending] = useState<PendingAttachment[]>([]);
   const [sending, setSending] = useState(false);
@@ -639,6 +646,15 @@ export function EmmyChatApp({ onOpenProject }: { onOpenProject?: (projectId: str
     selectedIdRef.current = selectedId;
   }, [selectedId]);
 
+  const dropStreaming = (chatId: string) => {
+    setStreamingByChat((prev) => {
+      if (!(chatId in prev)) return prev;
+      const next = { ...prev };
+      delete next[chatId];
+      return next;
+    });
+  };
+
   // Live chat list, incoming messages and "what is Emmy doing" over one socket.
   useEffect(() => {
     const socket = new ReconnectingSocket<EmmyServerMessage, never>(wsUrl("/ws/emmy"));
@@ -654,6 +670,16 @@ export function EmmyChatApp({ onOpenProject }: { onOpenProject?: (projectId: str
           if (existing.some((x) => x.id === m.id)) return prev;
           return { ...prev, [m.chatId]: [...existing, m] };
         });
+        // The real, persisted reply just landed — drop any still-lingering
+        // provisional streaming text for this chat so the (now redundant)
+        // growing bubble doesn't briefly double up with the real one.
+        dropStreaming(m.chatId);
+      } else if (msg.type === "stream-reset") {
+        setStreamingByChat((prev) => ({ ...prev, [msg.chatId]: "" }));
+      } else if (msg.type === "stream-chunk") {
+        setStreamingByChat((prev) => ({ ...prev, [msg.chatId]: (prev[msg.chatId] ?? "") + msg.delta }));
+      } else if (msg.type === "stream-end") {
+        dropStreaming(msg.chatId);
       } else if (msg.type === "topic-windows") {
         setTopicWindows(msg.topicWindows);
       } else if (msg.type === "chat-cleared") {
@@ -680,6 +706,10 @@ export function EmmyChatApp({ onOpenProject }: { onOpenProject?: (projectId: str
     // activity from REST (the server's current truth) and drop the "already
     // loaded" mark for whatever chat is open so its messages get refetched too.
     const unsubOpen = socket.onOpen(() => {
+      // A gap in the socket connection is also a gap in stream-chunk
+      // delivery — any provisional streaming text from before the gap is
+      // unrecoverable and would otherwise sit frozen mid-sentence forever.
+      setStreamingByChat({});
       api
         .get<EmmyChat[]>("/api/emmy/chats")
         .then(setChats)
@@ -1099,6 +1129,7 @@ export function EmmyChatApp({ onOpenProject }: { onOpenProject?: (projectId: str
                   now={now}
                   onStop={() => void stopChat(generalChat.id)}
                   stopping={stoppingId === generalChat.id}
+                  streamText={streamingByChat[generalChat.id]}
                 />
               )}
               <div ref={messagesEndRef} />
@@ -1321,6 +1352,7 @@ export function EmmyChatApp({ onOpenProject }: { onOpenProject?: (projectId: str
                   now={now}
                   onStop={() => void stopChat(selectedId)}
                   stopping={stoppingId === selectedId}
+                  streamText={streamingByChat[selectedId]}
                 />
               )}
               <div ref={messagesEndRef} />
@@ -1804,24 +1836,40 @@ function ProgressMeta({
   );
 }
 
-/** Sits where Emmy's next bubble will be: what she's doing, and for how long. */
+/**
+ * Sits where Emmy's next bubble will be: what she's doing, and for how long.
+ * `streamText` (general chat only, see EmmyChatApp's streamingByChat) is the
+ * turn's reply growing live over /v1/chat/completions — once it has content,
+ * it replaces the static note so the bubble reads as "she's typing this"
+ * instead of the generic "arbeitet daran" placeholder.
+ */
 function ActivityBubble({
   activity,
   now,
   onStop,
   stopping,
+  streamText,
 }: {
   activity: EmmyActivity;
   now: number;
   onStop: () => void;
   stopping: boolean;
+  streamText?: string;
 }) {
+  const isStreaming = !!streamText;
   return (
-    <div className="emmy2-bubble emmy2-bubble-emmy emmy2-bubble-working">
-      <p>{activity.note}</p>
+    <div className={`emmy2-bubble emmy2-bubble-emmy emmy2-bubble-working${isStreaming ? " emmy2-bubble-working-stream" : ""}`}>
+      {isStreaming ? (
+        <div className="emmy2-markdown emmy2-bubble-streaming">
+          {renderMiniMarkdown(streamText)}
+          <span className="emmy2-stream-cursor" aria-hidden="true" />
+        </div>
+      ) : (
+        <p>{activity.note}</p>
+      )}
       <ProgressMeta sourcesSearched={activity.sourcesSearched} knowledgeLevel={activity.knowledgeLevel} />
       <div className="emmy2-bubble-working-foot">
-        <span className="emmy2-bubble-time">{formatSince(activity.since, now)}</span>
+        <span className="emmy2-bubble-time">{isStreaming ? "schreibt…" : formatSince(activity.since, now)}</span>
         <button className="emmy2-stop-button" onClick={onStop} disabled={stopping} title="Abbrechen">
           {stopping ? "Wird abgebrochen…" : "Stop"}
         </button>

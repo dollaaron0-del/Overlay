@@ -149,17 +149,20 @@ interface ChatCompletionsResult {
 }
 
 /**
- * Sends one user message on `sessionKey` and waits for the complete reply.
- * `stream:true` is used even though we buffer the whole thing here (not yet
- * piped live to the browser via emmy.ws.ts — see PLAN.md phase 2 "bonus")
- * because a non-streaming request would need its own, much longer, fixed
- * response timeout; streaming lets the connection just stay open exactly as
- * long as the model keeps producing tokens.
+ * Sends one user message on `sessionKey` and waits for the complete reply,
+ * calling `onDelta` (if given) with each content fragment as it arrives so a
+ * caller can pipe it live to the browser (see general-chat-turn.ts, which
+ * forwards these onto emmy-bus's stream channel). `stream:true` is used
+ * regardless of whether a caller passes `onDelta` because a non-streaming
+ * request would need its own, much longer, fixed response timeout; streaming
+ * lets the connection just stay open exactly as long as the model keeps
+ * producing tokens.
  */
 export async function sendEmmyChatCompletionsTurn(
   sessionKey: string,
   message: string,
   model?: string,
+  onDelta?: (delta: string) => void,
 ): Promise<ChatCompletionsResult> {
   if (!config.OPENCLAW_GATEWAY_TOKEN) {
     throw new ChatCompletionsError("OPENCLAW_GATEWAY_TOKEN ist nicht konfiguriert");
@@ -220,7 +223,10 @@ export async function sendEmmyChatCompletionsTurn(
       }
       if (chunkObj.model && !isAgentTarget(chunkObj.model)) servedModel = chunkObj.model;
       const delta = chunkObj.choices?.[0]?.delta?.content;
-      if (typeof delta === "string") text += delta;
+      if (typeof delta === "string") {
+        text += delta;
+        if (delta) onDelta?.(delta);
+      }
     }
   }
 
@@ -283,8 +289,14 @@ export async function fetchSessionModel(sessionKey: string): Promise<string | un
   try {
     const res = await request(new URL("/tools/invoke", config.OPENCLAW_CHAT_COMPLETIONS_URL).toString(), {
       method: "POST",
-      headersTimeout: 10_000,
-      bodyTimeout: 10_000,
+      // Started concurrently with the turn's own stream now (see
+      // general-chat-turn.ts), so a slow answer here is normally already
+      // hidden behind the generation the user is watching live — this is
+      // just the worst-case ceiling for a degraded Gateway, cut down from
+      // the original 10s now that it's no longer the thing standing between
+      // a finished turn and the reply showing up.
+      headersTimeout: 4_000,
+      bodyTimeout: 4_000,
       headers: {
         "content-type": "application/json",
         authorization: `Bearer ${config.OPENCLAW_GATEWAY_TOKEN}`,
