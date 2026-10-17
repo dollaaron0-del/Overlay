@@ -3016,7 +3016,8 @@ button.active {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: var(--space-2) var(--space-3);
+  /* Vertikal enger (Aaron, 17.10.: Sidebar soll ohne Scrollen passen). */
+  padding: var(--space-1) var(--space-3);
   background: var(--c-accent-bg);
   border-bottom: 1px solid color-mix(in srgb, var(--c-accent) 32%, var(--c-border));
 }
@@ -3089,8 +3090,9 @@ button.active {
 
 .emmy2-sidebar-section .os-widget {
   cursor: default;
-  /* In der Sidebar kompakter als die Standard-Widget-Polsterung (32px). */
-  padding: var(--space-2);
+  /* In der Sidebar kompakter als die Standard-Widget-Polsterung (32px);
+     noch enger seit Aaron 17.10. (Sidebar ohne Scrollen). */
+  padding: var(--space-1);
 }
 
 .emmy2-sidebar-section .os-widget h3 {
@@ -3101,7 +3103,8 @@ button.active {
 /* Fuß der Sidebar: reine Icon-Schalter (Terminal, hart neu laden), nebeneinander. */
 .emmy2-sidebar-foot {
   margin-top: auto;
-  padding-top: var(--space-3);
+  /* Enger seit Aaron 17.10. (Sidebar ohne Scrollen). */
+  padding-top: var(--space-2);
   border-top: 1px solid var(--c-border);
   display: flex;
   flex-direction: row;
@@ -3257,7 +3260,8 @@ button.active {
   justify-content: center;
   gap: var(--space-1);
   width: 100%;
-  padding: var(--space-2);
+  /* Enger seit Aaron 17.10. (Sidebar ohne Scrollen). */
+  padding: var(--space-1);
   background: var(--c-surface-2);
   border: 1px solid var(--c-border);
   border-radius: var(--radius-md);
@@ -3440,7 +3444,9 @@ button.active {
   align-items: center;
   gap: var(--space-2);
   width: 100%;
-  padding: var(--space-1) 0;
+  /* Enger seit Aaron 17.10. (Sidebar ohne Scrollen) -- skaliert mit der
+     Zeilenzahl, also hier am wertvollsten. */
+  padding: 4px 0;
   background: transparent;
   border: none;
   color: var(--c-text-2);
@@ -3455,7 +3461,9 @@ button.active {
   flex-direction: column;
   gap: 2px;
   width: 100%;
-  padding: var(--space-1) 0;
+  /* Enger seit Aaron 17.10. (Sidebar ohne Scrollen) -- skaliert mit der
+     Zeilenzahl, also hier am wertvollsten. */
+  padding: 4px 0;
   background: transparent;
   border: none;
   text-align: left;
