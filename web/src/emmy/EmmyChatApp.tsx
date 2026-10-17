@@ -1857,8 +1857,15 @@ function ActivityBubble({
   streamText?: string;
 }) {
   const isStreaming = !!streamText;
+  // Stop-Button nur nach Klick auf die Blase einblenden (Aaron, 17.10.) —
+  // selbes Klick-Toggle-Muster wie der Zeitstempel-Footer bei normalen
+  // Nachrichten (s. MessageBubble.showFooter).
+  const [showFooter, setShowFooter] = useState(false);
   return (
-    <div className={`emmy2-bubble emmy2-bubble-emmy emmy2-bubble-working${isStreaming ? " emmy2-bubble-working-stream" : ""}`}>
+    <div
+      className={`emmy2-bubble emmy2-bubble-emmy emmy2-bubble-working${isStreaming ? " emmy2-bubble-working-stream" : ""}${showFooter ? " emmy2-bubble-working-foot-open" : ""}`}
+      onClick={() => setShowFooter((v) => !v)}
+    >
       {isStreaming ? (
         <div className="emmy2-markdown emmy2-bubble-streaming">
           {renderMiniMarkdown(streamText)}
@@ -1870,7 +1877,15 @@ function ActivityBubble({
       <ProgressMeta sourcesSearched={activity.sourcesSearched} knowledgeLevel={activity.knowledgeLevel} />
       <div className="emmy2-bubble-working-foot">
         <span className="emmy2-bubble-time">{isStreaming ? "schreibt…" : formatSince(activity.since, now)}</span>
-        <button className="emmy2-stop-button" onClick={onStop} disabled={stopping} title="Abbrechen">
+        <button
+          className="emmy2-stop-button"
+          onClick={(e) => {
+            e.stopPropagation(); // nicht zusätzlich den Footer wieder zuklappen
+            onStop();
+          }}
+          disabled={stopping}
+          title="Abbrechen"
+        >
           {stopping ? "Wird abgebrochen…" : "Stop"}
         </button>
       </div>
