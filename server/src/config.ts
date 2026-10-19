@@ -288,6 +288,10 @@ const schema = z.object({
   // app serves at "/" and the proxy strips the /x/ki-nachhilfe prefix.
   AKTIEN_APP_URL: z.string().default("http://127.0.0.1:8503"),
   KI_NACHHILFE_APP_URL: z.string().default("http://127.0.0.1:3000"),
+  // Face-ID-Freigabe des Vorlesungs-Abgleichs (WebAuthn+PRF), proxied under
+  // /x/freigabe/ — see freigabe/freigabe.proxy.ts. systemd --user unit
+  // vorlesungs-freigabe.service (user aaron).
+  FREIGABE_APP_URL: z.string().default("http://127.0.0.1:4330"),
 });
 
 function loadConfig() {
