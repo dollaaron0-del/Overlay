@@ -146,10 +146,17 @@ export interface EmmyChat {
    */
   claudeLimitPendingFrom?: string;
   /**
-   * ISO timestamp set right before dispatching a turn and cleared right after
-   * it settles (success or failure) — see emmy.routes.ts's dispatch(). Still
-   * set on a later read means the clearing step never ran: Overlay itself
-   * died mid-dispatch (pm2 restart; a live HTTP request and the in-memory
+   * ISO timestamp of the triggering "me" message, set when its dispatch
+   * starts and cleared right after it settles (success or failure) — see
+   * emmy.routes.ts's dispatch(). Deliberately the message's own `at`, not
+   * `new Date()` at dispatch time: runInterruptedDispatchResumeTick below
+   * resends every "me" message with `at >= dispatchInFlightSince`, and a
+   * fresh timestamp would land strictly after the message it is meant to
+   * cover (appendMessage already ran, with routing/memory lookups in
+   * between) — excluding it from its own resend (2026-10-28 bug, fixed same
+   * day). Still set on a later read means the clearing step never ran:
+   * Overlay itself died mid-dispatch (pm2 restart; a live HTTP request and
+   * the in-memory
    * call stack driving it both just vanish, with nothing left for the
    * original request to retry). Aaron, 2026-10-11 night, right after the
    * terminal got the same restart-survival treatment via tmux: "im Overlay

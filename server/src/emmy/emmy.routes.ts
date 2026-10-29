@@ -804,7 +804,17 @@ emmySendRouter.post("/:id/messages", async (req, res) => {
   // runInterruptedDispatchResumeTick looks for to retry automatically
   // instead of leaving the chat silently stuck (Aaron, 2026-10-11 night).
   const dispatch = async () => {
-    await updateChat(chat.id, { dispatchInFlightSince: new Date().toISOString() });
+    // message.at, not new Date(): runInterruptedDispatchResumeTick resends
+    // every "me" message with `at >= dispatchInFlightSince`. A fresh
+    // timestamp here lands a few hundred ms to a couple seconds AFTER
+    // message.at (appendMessage already ran above, with routing/memory
+    // lookups in between) — just enough for the >= filter to exclude the
+    // very message this dispatch is for, so a restart mid-dispatch resumed
+    // zero messages, cleared the stuck marker, and left Aaron with no
+    // reply and no error note (2026-10-28, Aaron: "ich habe nur geschrieben
+    // 'machen wir weiter' ... gespeichert, aber nicht gesendet"). Using the
+    // message's own timestamp guarantees it is always included.
+    await updateChat(chat.id, { dispatchInFlightSince: message.at });
     try {
       await dispatchOnce();
     } finally {
