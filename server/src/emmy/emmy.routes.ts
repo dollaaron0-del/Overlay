@@ -707,7 +707,7 @@ emmySendRouter.post("/:id/messages", async (req, res) => {
     }
   }
 
-  const prompt = buildEmmyTurnMessage(chat.title, chat.kind, chat.id, taskPromptText, recentMessages, category, chat.researchPhase, {
+  let prompt = buildEmmyTurnMessage(chat.title, chat.kind, chat.id, taskPromptText, recentMessages, category, chat.researchPhase, {
     attachmentPaths,
     memoryHits,
     requestFinalDocument,
@@ -885,6 +885,27 @@ emmySendRouter.post("/:id/messages", async (req, res) => {
         console.error(
           `[emmy] chat/completions turn for ${chat.id} failed, falling back to hooks path: ${(err as Error).message}`,
         );
+        // `prompt` above was built for the warm chat/completions session
+        // (recentMessages trimmed to slice(-2), isFirstMessage mostly false
+        // past message #1 — "the model already has this in its own
+        // context"). None of that holds for the hooks fallback: it's a
+        // separate session that never saw this conversation, so that thin
+        // prompt reads as the amnesic/terse replies Aaron has repeatedly
+        // reported (memory/overlay-chat-completions-resume-bug.md) no
+        // matter what actually broke the completions call. Rebuild it with
+        // a generous history slice and isFirstMessage forced true (full
+        // instructions + memory hits), independent of effectiveIsFirstMessage.
+        const fallbackRecentMessages = priorMessages.slice(-config.EMMY_HOOKS_FALLBACK_RECENT_MESSAGES);
+        const fallbackMemoryHits = memoryHits.length > 0 ? memoryHits : await retrieveMemory(text, new Set(fallbackRecentMessages.map((m) => m.id)));
+        prompt = buildEmmyTurnMessage(chat.title, chat.kind, chat.id, taskPromptText, fallbackRecentMessages, category, chat.researchPhase, {
+          attachmentPaths,
+          memoryHits: fallbackMemoryHits,
+          requestFinalDocument,
+          dueAt: chat.dueAt,
+          sourceBound: chat.sourceBound,
+          isFirstMessage: true,
+          planOnly: chatRouting?.planOnly === true,
+        });
       }
     }
     await sendEmmyHookTurnWithFallback(

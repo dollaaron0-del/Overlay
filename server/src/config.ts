@@ -280,6 +280,16 @@ const schema = z.object({
   // turn, independent of the embedding tier above — this alone is what fixes
   // Emmy forgetting mid-task even with no Ollama configured at all.
   EMMY_MEMORY_RECENT_MESSAGES: z.coerce.number().int().positive().default(10),
+  // Only for the general chat's /hooks fallback when /v1/chat/completions
+  // fails mid-conversation (emmy.routes.ts): that fallback session has none
+  // of the warm chat/completions session's memory, so the usual slice(-2)
+  // "the model already has this" shortcut would hand it almost nothing to
+  // go on — the repeated "short/English/contextless answer" complaints
+  // (memory/overlay-chat-completions-resume-bug.md, 17.10./02.11./07.11.)
+  // regardless of the actual root cause each time. Deliberately much larger
+  // than EMMY_MEMORY_RECENT_MESSAGES above, since this is a rare fallback
+  // path, not every turn.
+  EMMY_HOOKS_FALLBACK_RECENT_MESSAGES: z.coerce.number().int().positive().default(40),
   // Reverse-proxy target for each program's full UI — the Overlay serves it
   // same-origin under /x/<id>/ so the sidebar dashboard windows can iframe it
   // from any device (see programs.proxy.ts). Defaults are the documented local
