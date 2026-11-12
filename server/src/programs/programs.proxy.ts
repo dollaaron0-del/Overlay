@@ -24,12 +24,17 @@ import type { ProgramId } from "@overlay/shared";
  */
 
 /** Program ids whose backend serves at `/`, not under `/x/<id>`. */
-const SERVES_AT_ROOT = new Set<ProgramId>(["ki-nachhilfe"]);
+const SERVES_AT_ROOT = new Set<ProgramId>(["ki-nachhilfe", "kleiderschrank"]);
 
 // Origin (scheme + host:port) of each program, from its configured app URL —
 // the request path is forwarded as-is. A bad URL just disables that program.
 function targetFor(id: ProgramId): string | null {
-  const raw = id === "aktien" ? config.AKTIEN_APP_URL : config.KI_NACHHILFE_APP_URL;
+  const raw =
+    id === "aktien"
+      ? config.AKTIEN_APP_URL
+      : id === "ki-nachhilfe"
+        ? config.KI_NACHHILFE_APP_URL
+        : config.KLEIDERSCHRANK_APP_URL;
   try {
     const u = new URL(raw);
     return `${u.protocol}//${u.host}`;

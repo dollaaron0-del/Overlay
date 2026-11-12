@@ -418,6 +418,14 @@ function IconGraduationCap(props: { size?: number }) {
   );
 }
 
+function IconShirt(props: { size?: number }) {
+  return (
+    <Icon {...props}>
+      <path d="M20.38 3.46 16 2a4 4 0 0 1-8 0L3.62 3.46a2 2 0 0 0-1.34 2.23l.58 3.47a1 1 0 0 0 .99.84H6v10a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V10h2.15a1 1 0 0 0 .99-.84l.58-3.47a2 2 0 0 0-1.34-2.23z" />
+    </Icon>
+  );
+}
+
 function IconSidebar(props: { size?: number }) {
   return (
     <Icon {...props}>
@@ -1671,6 +1679,14 @@ function EmmySidebar({
               >
                 <IconGraduationCap size={22} />
                 <span>KI-Nachhilfe</span>
+              </button>
+              <button
+                type="button"
+                className="emmy2-dash-card"
+                onClick={() => onOpenDashboard("kleiderschrank")}
+              >
+                <IconShirt size={22} />
+                <span>Kleiderschrank</span>
               </button>
             </div>
           </section>
