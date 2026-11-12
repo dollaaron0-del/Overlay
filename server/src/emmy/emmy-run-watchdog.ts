@@ -76,9 +76,12 @@ export function watchHookTurn(chatId: string): void {
         if (state.misses < CONFIRM_STREAK_NEEDED) return;
         stopWatchingHookTurn(chatId);
         if (!isWorking(chatId)) return; // settled through the normal path in the meantime
-        markIdle(chatId);
+        // Append before markIdle, not after: callers (and tests) use isWorking
+        // turning false as the signal that this watcher is done, and that must
+        // not fire before the notice it promises is actually on the chat.
         try {
           const note = await appendMessage(chatId, "emmy", STALE_NOTICE);
+          markIdle(chatId);
           publishEmmyMessage(note);
         } catch (err) {
           console.error(
