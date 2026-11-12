@@ -132,3 +132,18 @@ function callGatewayRpc(method: string, params: unknown): Promise<unknown> {
 export async function abortGatewaySession(sessionKey: string): Promise<void> {
   await callGatewayRpc("sessions.abort", { key: sessionKey, clearQueued: true });
 }
+
+/**
+ * Resets the session behind `sessionKey` in place via the `sessions.reset`
+ * protocol RPC (same one-shot WS connection as abortGatewaySession above) —
+ * this is the actual Gateway-side session-maintenance call (reads/writes the
+ * session row itself), not a fire-and-return agent turn. Replaces an earlier
+ * attempt that sent a literal "/new" through sendEmmyHookTurn: that just ran
+ * a normal isolated agent turn with "/new" as its prompt (in a fresh
+ * agent:main:cron:<uuid> session, never touching sessionKey at all), wasting
+ * a full model call on every real reset without resetting anything. See
+ * memory/overlay-reset-gateway-session-fires-spurious-turn.md.
+ */
+export async function resetGatewaySession(sessionKey: string): Promise<void> {
+  await callGatewayRpc("sessions.reset", { key: sessionKey });
+}

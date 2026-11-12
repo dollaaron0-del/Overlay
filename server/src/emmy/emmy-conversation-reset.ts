@@ -12,7 +12,7 @@ import {
 import { publishEmmyMessage, publishEmmyChats, publishEmmyChatCleared } from "./emmy-bus.js";
 import { indexTextForMemory } from "./emmy-memory.js";
 import { sessionKeyFor } from "./emmy-turn-message.js";
-import { resetGatewaySession } from "../openclaw/openclaw-webhook.js";
+import { resetGatewaySession } from "../openclaw/openclaw-session-control.js";
 import { config } from "../config.js";
 import { generateOllamaCompletion } from "../security/ollama-client.js";
 
@@ -210,7 +210,11 @@ export async function resetGeneralChat(): Promise<ResetResult> {
   // there too, on the same key the chat's normal turns use. Best-effort — our
   // digest is already saved, so a gateway hiccup here just means the next /new
   // catches up.
-  await resetGatewaySession(sessionKeyFor(GENERAL_CHAT_ID), "Overlay-Chat");
+  try {
+    await resetGatewaySession(sessionKeyFor(GENERAL_CHAT_ID));
+  } catch (err) {
+    console.error(`[emmy] gateway session reset for ${GENERAL_CHAT_ID} failed: ${(err as Error).message}`);
+  }
   // Both Abos start from an empty session now — nothing to hand over.
   await forgetAboSeen(GENERAL_CHAT_ID);
 

@@ -80,24 +80,6 @@ export async function sendEmmyHookTurn(sessionKey: string, name: string, message
 }
 
 /**
- * Tells the OpenClaw gateway to reset the session behind `sessionKey` by sending
- * it a bare `/new` via the same hook. The gateway then runs its own `command:new`
- * handling — the `session-memory` hook plus a fresh session id — so the next turn
- * starts from an empty transcript instead of replaying the whole history
- * (a grown transcript makes every `claude -p --resume` slow enough to trip the
- * chat client's timeout). Best-effort: the caller has already stored its own
- * digest, so a failure here must not fail the Overlay-side reset.
- */
-export async function resetGatewaySession(sessionKey: string, name: string): Promise<void> {
-  if (!config.OPENCLAW_HOOK_URL) return;
-  try {
-    await sendEmmyHookTurn(sessionKey, name, "/new");
-  } catch (err) {
-    console.error(`[openclaw] gateway session reset for ${sessionKey} failed: ${(err as Error).message}`);
-  }
-}
-
-/**
  * sendEmmyHookTurn with a one-shot model fallback: if the primary call throws
  * (the gateway rejected the turn outright — usage limit, bad model id, network
  * blip), retry once on `fallbackModel`. A 200 still only means "accepted", not

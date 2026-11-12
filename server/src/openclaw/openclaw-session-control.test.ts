@@ -42,7 +42,7 @@ before(async () => {
         socket.send(JSON.stringify({ type: "res", id: frame.id, ok: true, payload: { type: "hello-ok" } }));
         return;
       }
-      if (frame.method === "sessions.abort") {
+      if (frame.method === "sessions.abort" || frame.method === "sessions.reset") {
         lastCallParams = frame.params;
         if (callBehavior === "no-response") return;
         if (callBehavior === "reject") {
@@ -98,4 +98,14 @@ test("throws when the connect handshake is rejected", async () => {
 test("throws with the Gateway's error message when the RPC call fails", async () => {
   callBehavior = "reject";
   await assert.rejects(mod.abortGatewaySession("agent:main:overlay:general"), /Session not visible/);
+});
+
+test("resetGatewaySession resolves on success, sending just the key", async () => {
+  await mod.resetGatewaySession("agent:main:overlay:general");
+  assert.deepEqual(lastCallParams, { key: "agent:main:overlay:general" });
+});
+
+test("resetGatewaySession throws with the Gateway's error message when the RPC call fails", async () => {
+  callBehavior = "reject";
+  await assert.rejects(mod.resetGatewaySession("agent:main:overlay:general"), /Session not visible/);
 });
