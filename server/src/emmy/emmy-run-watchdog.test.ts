@@ -106,6 +106,23 @@ test("a turn the Gateway still reports as running is left alone", async () => {
   assert.equal(messages.length, 0, "no notice was posted for a genuinely running turn");
 });
 
+test("a confirmed-running turn gets a live-pulse note instead of a static, unchanging one", async () => {
+  const chat = await store.createChat("task", "Noch am Laufen, mit Puls");
+  activity.markWorking(chat.id);
+  const since = activity.listActivities().find((a) => a.chatId === chat.id)?.since;
+  activeKeys.add(turnMessage.sessionKeyFor(chat.id));
+  watchdog.watchHookTurn(chat.id);
+
+  await waitFor(() => {
+    const current = activity.listActivities().find((a) => a.chatId === chat.id);
+    return current?.note !== activity.DEFAULT_NOTE;
+  });
+
+  const current = activity.listActivities().find((a) => a.chatId === chat.id);
+  assert.match(current!.note, /zuletzt bestätigt um/, "note should surface the Gateway confirmation, not the generic placeholder");
+  assert.equal(current!.since, since, "a live-pulse update is the same task continuing, not a new one starting");
+});
+
 test("stops itself without double-posting once the chat already went idle through the normal reply path", async () => {
   const chat = await store.createChat("task", "Schon beantwortet");
   activity.markWorking(chat.id);
