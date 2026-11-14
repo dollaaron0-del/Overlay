@@ -199,6 +199,30 @@ export interface EmmyPendingResearch {
  * and cleared when the reply arrives — Emmy can also push her own progress
  * notes through /api/emmy/inbound while she works.
  */
+/**
+ * What the Gateway itself shows about a running turn, refreshed every few
+ * seconds by the server (emmy-pulse.ts). Lets the UI tell a turn that is
+ * working from one that hangs: `lastStepAt` only moves when the turn really
+ * did something. All fields except `checkedAt`/`reachable` are optional
+ * because a turn served by Abo 2 reports no intermediate steps at all.
+ */
+export interface EmmyPulse {
+  /** When the server last asked the Gateway (ISO). */
+  checkedAt: string;
+  /** False when the Gateway couldn't be asked at all — everything else is then unknown, not "idle". */
+  reachable: boolean;
+  /** Whether the Gateway lists a turn as running for this chat; undefined = couldn't tell. */
+  running?: boolean;
+  /** Time of the turn's newest transcript entry (ISO); undefined = nothing visible yet. */
+  lastStepAt?: string;
+  /** What that entry was, in plain German ("Befehl: Overlay bauen"). */
+  step?: string;
+  /** True while that entry is a tool call still waiting for its result. */
+  stepRunning?: boolean;
+  /** Tool calls seen in this turn so far. */
+  steps?: number;
+}
+
 export interface EmmyActivity {
   chatId: string;
   /** What she's working on, in her own words; falls back to a generic note. */
@@ -211,6 +235,8 @@ export interface EmmyActivity {
   sourcesSearched?: number;
   /** Latest self-reported 0-100 knowledge estimate, if Emmy included one in this progress ping. */
   knowledgeLevel?: number;
+  /** Live sign of life from the Gateway; absent until the first poll after the turn started. */
+  pulse?: EmmyPulse;
 }
 
 /** A deleted conversation, kept verbatim so nothing is lost when a chat is cleared. */

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   EmmyActivity,
+  EmmyPulse,
   EmmyArchiveEntry,
   EmmyArchiveSummary,
   EmmyCategory,
@@ -1851,6 +1852,98 @@ function ProgressMeta({
   );
 }
 
+/** "12 s", "3 Min.", "1 Std. 5 Min." — coarse on purpose; seconds only matter in the first minute. */
+function formatAge(ms: number): string {
+  const seconds = Math.max(0, Math.round(ms / 1000));
+  if (seconds < 60) return `${Math.max(5, Math.round(seconds / 5) * 5)} s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes} Min.`;
+  return `${Math.floor(minutes / 60)} Std. ${minutes % 60} Min.`;
+}
+
+type PulseLevel = "ok" | "warn" | "bad" | "unknown";
+
+/**
+ * Turns the Gateway's pulse into one honest line: what the turn is doing,
+ * since when, and whether that silence is still normal. Thresholds:
+ *  - a running tool may take a while (builds, downloads): calm for 5 min,
+ *    "ungewöhnlich lange" after that, "hängt vermutlich" after 15.
+ *  - between two steps the model is thinking: calm for 2 min, a warning up
+ *    to 5, then "hängt vermutlich" — the Gateway's own no-output watchdog
+ *    gives up in the same range, so past that point a hang is the likelier
+ *    reading.
+ * A turn with no visible step at all is NOT treated as hanging on that
+ * ground alone: Abo 2 reports no intermediate steps (see
+ * openclaw-session-pulse.ts), and neither did the first turn after a session
+ * reset in the live test on 14.11.2026 (steps only showed up in the Gateway
+ * transcript once that turn had finished; from the second turn on they were
+ * live). There the Gateway's "running" is all we have and the line says
+ * exactly that.
+ */
+export function describePulse(pulse: EmmyPulse, since: string, now: number): { level: PulseLevel; text: string } {
+  const checkAge = now - new Date(pulse.checkedAt).getTime();
+  if (!pulse.reachable || checkAge > 45_000) {
+    return {
+      level: "unknown",
+      text: `Gateway gerade nicht erreichbar (letzter Stand vor ${formatAge(checkAge)}) – ob der Auftrag läuft, ist offen.`,
+    };
+  }
+  if (pulse.lastStepAt && pulse.step) {
+    const age = now - new Date(pulse.lastStepAt).getTime();
+    const count = pulse.steps ? `Schritt ${pulse.steps} · ` : "";
+    if (pulse.stepRunning) {
+      if (age < 5 * 60_000) return { level: "ok", text: `${count}${pulse.step} – läuft seit ${formatAge(age)}` };
+      if (age < 15 * 60_000)
+        return { level: "warn", text: `${count}${pulse.step} – läuft schon ${formatAge(age)}, ungewöhnlich lange` };
+      return { level: "bad", text: `${count}${pulse.step} – läuft seit ${formatAge(age)}, hängt vermutlich. Antippen → Stop.` };
+    }
+    if (age < 2 * 60_000) return { level: "ok", text: `${count}zuletzt: ${pulse.step} – vor ${formatAge(age)}` };
+    if (age < 5 * 60_000)
+      return {
+        level: "warn",
+        text: `${count}zuletzt: ${pulse.step} – seit ${formatAge(age)} kein neuer Schritt (langes Nachdenken ist möglich)`,
+      };
+    return {
+      level: "bad",
+      text: `${count}zuletzt: ${pulse.step} – seit ${formatAge(age)} kein Lebenszeichen, hängt vermutlich. Antippen → Stop.`,
+    };
+  }
+  const elapsed = now - new Date(since).getTime();
+  if (pulse.running === false) {
+    if (elapsed < 45_000) return { level: "ok", text: "Auftrag wird ans Gateway übergeben…" };
+    return { level: "warn", text: `Das Gateway führt gerade keinen laufenden Auftrag für diesen Chat (seit ${formatAge(elapsed)}).` };
+  }
+  if (elapsed < 3 * 60_000)
+    return { level: "ok", text: `Läuft laut Gateway – noch kein Zwischenschritt sichtbar (${formatAge(elapsed)})` };
+  if (elapsed < 10 * 60_000)
+    return {
+      level: "warn",
+      text: `Läuft laut Gateway, aber seit ${formatAge(elapsed)} ohne sichtbaren Zwischenschritt. Über Abo 2 und im ersten Auftrag nach /neu ist das normal – dort sehe ich keine Einzelschritte.`,
+    };
+  return {
+    level: "bad",
+    text: `Seit ${formatAge(elapsed)} kein sichtbarer Zwischenschritt. Über Abo 2 oder direkt nach /neu kann das noch Arbeit sein, sonst hängt es vermutlich. Antippen → Stop.`,
+  };
+}
+
+/** One line under the "arbeitet daran" note; re-renders on its own 5 s clock so the age keeps counting. */
+function PulseLine({ pulse, since }: { pulse: EmmyPulse | undefined; since: string }) {
+  const [tick, setTick] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setTick(Date.now()), 5_000);
+    return () => clearInterval(timer);
+  }, []);
+  if (!pulse) return null;
+  // `tick` can lag behind a pulse that just arrived; never show a negative age.
+  const { level, text } = describePulse(pulse, since, Math.max(tick, new Date(pulse.checkedAt).getTime()));
+  return (
+    <span className={`emmy2-pulse emmy2-pulse-${level}`} role="status">
+      <span className="emmy2-pulse-dot" aria-hidden="true" />
+      {text}
+    </span>
+  );
+}
+
 /**
  * Sits where Emmy's next bubble will be: what she's doing, and for how long.
  * `streamText` (general chat only, see EmmyChatApp's streamingByChat) is the
@@ -1890,6 +1983,7 @@ function ActivityBubble({
         <p>{activity.note}</p>
       )}
       <ProgressMeta sourcesSearched={activity.sourcesSearched} knowledgeLevel={activity.knowledgeLevel} />
+      {!isStreaming && <PulseLine pulse={activity.pulse} since={activity.since} />}
       <div className="emmy2-bubble-working-foot">
         <span className="emmy2-bubble-time">{isStreaming ? "schreibt…" : formatSince(activity.since, now)}</span>
         <button

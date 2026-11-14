@@ -9,6 +9,7 @@ import { startGitDeployWatcher, stopGitDeployWatcher } from "./projects/git-depl
 import { startCpuHealthScheduler } from "./cpu-health/cpu-health-scheduler.js";
 import { startNetworkThroughputSampler } from "./network-throughput.js";
 import { runInterruptedDispatchResumeTick } from "./emmy/emmy-scheduler.js";
+import { startPulsePoller } from "./emmy/emmy-pulse.js";
 import { publishEmmyChats } from "./emmy/emmy-bus.js";
 import { listChats } from "./emmy/emmy-store.js";
 import { restorePendingResumeCheckOnStartup } from "./emmy/claude-limit-state.js";
@@ -39,6 +40,8 @@ startGitDeployWatcher();
 
 startCpuHealthScheduler();
 startNetworkThroughputSampler();
+// Live "is the turn working or hanging" signal for busy chats — see emmy-pulse.ts.
+startPulsePoller();
 
 const app = createApp();
 const server = http.createServer(app);

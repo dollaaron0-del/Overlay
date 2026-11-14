@@ -66,3 +66,28 @@ test("chats stay isolated from each other", () => {
   assert.equal(remaining[0].chatId, "chat-2");
   assert.equal(remaining[0].note, "B");
 });
+
+test("a pulse is attached without touching note or updatedAt, and survives a progress re-mark", async () => {
+  const { setPulse } = await import("./emmy-activity.js");
+  const first = markWorking("chat-1", "Lese Quelle 3");
+  await new Promise((r) => setTimeout(r, 5));
+  setPulse("chat-1", first.since, { checkedAt: new Date().toISOString(), reachable: true, running: true, step: "Befehl: Test", steps: 2 });
+
+  const withPulse = listActivities().find((a) => a.chatId === "chat-1")!;
+  assert.equal(withPulse.pulse?.step, "Befehl: Test");
+  assert.equal(withPulse.note, "Lese Quelle 3", "Emmy's own note stays");
+  assert.equal(withPulse.updatedAt, first.updatedAt, "the stale sweep must keep measuring from the last real event");
+
+  const remarked = markWorking("chat-1", "Lese Quelle 4");
+  assert.equal(remarked.pulse?.step, "Befehl: Test", "same turn continuing keeps its pulse");
+});
+
+test("a late pulse for an earlier turn of the same chat is dropped", async () => {
+  const { setPulse } = await import("./emmy-activity.js");
+  const first = markWorking("chat-1");
+  markIdle("chat-1");
+  await new Promise((r) => setTimeout(r, 5));
+  markWorking("chat-1");
+  setPulse("chat-1", first.since, { checkedAt: new Date().toISOString(), reachable: true, step: "alt" });
+  assert.equal(listActivities().find((a) => a.chatId === "chat-1")?.pulse, undefined);
+});

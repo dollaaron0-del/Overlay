@@ -1,4 +1,4 @@
-import type { EmmyActivity, EmmyCategory } from "@overlay/shared";
+import type { EmmyActivity, EmmyCategory, EmmyPulse } from "@overlay/shared";
 import { publishEmmyActivity, publishEmmyMessage } from "./emmy-bus.js";
 import { appendMessage } from "./emmy-store.js";
 
@@ -160,6 +160,8 @@ export function markWorking(
     updatedAt: now,
     sourcesSearched: progress?.sourcesSearched ?? existing?.sourcesSearched,
     knowledgeLevel: progress?.knowledgeLevel ?? existing?.knowledgeLevel,
+    // Same turn continuing (re-mark keeps `since`), so its pulse stays valid.
+    pulse: existing?.pulse,
   };
   activities.set(chatId, activity);
   staleLimits.set(chatId, staleMsFor(category));
@@ -167,6 +169,21 @@ export function markWorking(
   startSweeper();
   publish();
   return activity;
+}
+
+/**
+ * Attaches the Gateway's live pulse (emmy-pulse.ts) to a busy chat. Unlike
+ * markWorking this deliberately leaves `note` and `updatedAt` alone: the note
+ * is Emmy's own wording, and `updatedAt` is what the stale sweep measures —
+ * a poll that merely confirms "still listed as running" must not keep a hung
+ * turn from ever going stale. `since` guards against a late poll result
+ * landing on the next turn of the same chat.
+ */
+export function setPulse(chatId: string, since: string, pulse: EmmyPulse): void {
+  const activity = activities.get(chatId);
+  if (!activity || activity.since !== since) return;
+  activity.pulse = pulse;
+  publish();
 }
 
 /** Clears a chat's activity. No-op (and no broadcast) if it wasn't busy. */

@@ -86,7 +86,15 @@ test("confirms a dead hook turn after two consecutive not-running reads and post
 
   await waitFor(() => activity.isWorking(chat.id) === false);
 
-  const messages = await store.listMessages(chat.id);
+  // The watcher clears the activity first and appends the notice right
+  // after (an async file write) — reading the messages the instant
+  // isWorking flips raced that write and failed about every second run
+  // (14.11.2026: 4 of 8). Wait for the notice itself.
+  let messages = await store.listMessages(chat.id);
+  for (let i = 0; i < 100 && messages.length === 0; i++) {
+    await new Promise((r) => setTimeout(r, 10));
+    messages = await store.listMessages(chat.id);
+  }
   const last = messages[messages.length - 1];
   assert.equal(last.role, "emmy");
   assert.equal(last.text, activity.STALE_NOTICE);
@@ -106,21 +114,18 @@ test("a turn the Gateway still reports as running is left alone", async () => {
   assert.equal(messages.length, 0, "no notice was posted for a genuinely running turn");
 });
 
-test("a confirmed-running turn gets a live-pulse note instead of a static, unchanging one", async () => {
-  const chat = await store.createChat("task", "Noch am Laufen, mit Puls");
-  activity.markWorking(chat.id);
-  const since = activity.listActivities().find((a) => a.chatId === chat.id)?.since;
+test("a confirmed-running turn keeps its own note, category and updatedAt untouched", async () => {
+  const chat = await store.createChat("task", "Noch am Laufen, eigene Notiz");
+  activity.markWorking(chat.id, "Lese Quelle 12 von 40", undefined, "research");
+  const before = activity.listActivities().find((a) => a.chatId === chat.id)!;
   activeKeys.add(turnMessage.sessionKeyFor(chat.id));
   watchdog.watchHookTurn(chat.id);
 
-  await waitFor(() => {
-    const current = activity.listActivities().find((a) => a.chatId === chat.id);
-    return current?.note !== activity.DEFAULT_NOTE;
-  });
+  await new Promise((resolve) => setTimeout(resolve, 120)); // several poll intervals
 
-  const current = activity.listActivities().find((a) => a.chatId === chat.id);
-  assert.match(current!.note, /zuletzt bestätigt um/, "note should surface the Gateway confirmation, not the generic placeholder");
-  assert.equal(current!.since, since, "a live-pulse update is the same task continuing, not a new one starting");
+  const current = activity.listActivities().find((a) => a.chatId === chat.id)!;
+  assert.equal(current.note, "Lese Quelle 12 von 40", "Emmy's own progress note must not be overwritten by the watcher");
+  assert.equal(current.updatedAt, before.updatedAt, "a mere 'still listed as running' must not postpone the stale sweep");
 });
 
 test("stops itself without double-posting once the chat already went idle through the normal reply path", async () => {

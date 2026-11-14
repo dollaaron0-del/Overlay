@@ -1,5 +1,5 @@
 import { hasActiveGatewayRun } from "../openclaw/openclaw-session-status.js";
-import { isWorking, markIdle, markWorking, STALE_NOTICE } from "./emmy-activity.js";
+import { isWorking, markIdle, STALE_NOTICE } from "./emmy-activity.js";
 import { sessionKeyFor } from "./emmy-turn-message.js";
 import { appendMessage } from "./emmy-store.js";
 import { publishEmmyMessage } from "./emmy-bus.js";
@@ -89,18 +89,13 @@ export function watchHookTurn(chatId: string): void {
         // true (still running) or undefined (Gateway couldn't be asked
         // right now) — neither is evidence the turn is dead.
         state.misses = 0;
-        // Aaron (14.11.): "arbeitet daran" never changes, so a genuinely
-        // stuck turn and a healthy long one look identical — he can't tell
-        // which one he's looking at without asking. Only surface a positive
-        // confirmation (active === true), not the undefined case (Gateway
-        // unreachable right now isn't evidence of anything, and claiming
-        // "confirmed" would be a lie). markWorking keeps `since` stable and
-        // only refreshes the note, so this reads as one continuous task
-        // with a live pulse, not a new one starting every 12s.
-        if (active === true) {
-          const uhr = new Date().toLocaleTimeString("de-DE", { timeZone: "Europe/Berlin" });
-          markWorking(chatId, `Arbeitet noch daran — beim Gateway zuletzt bestätigt um ${uhr}.`);
-        }
+        // Showing that the turn is alive is emmy-pulse.ts's job, not this
+        // watcher's. An earlier attempt (14.11.) refreshed the note from
+        // here via markWorking — that overwrote Emmy's own progress notes
+        // every 12s, reset the chat's category (and with it the stale
+        // limit) to the general-chat default, and kept `updatedAt` fresh for
+        // as long as the Gateway merely LISTED the turn as running, so a
+        // turn hanging inside the CLI read as "confirmed working".
       }
     } finally {
       state.busy = false;

@@ -2887,6 +2887,62 @@ button.active {
   margin-top: -0.1rem;
 }
 
+/* Live sign of life under the "arbeitet daran" note (EmmyChatApp PulseLine):
+   green dot = the turn did something recently, amber = quiet for a while,
+   red = probably hanging, grey = Gateway couldn't be asked. */
+.emmy2-pulse {
+  flex-basis: 100%;
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  font-size: var(--fs-xs);
+  font-style: normal;
+  color: var(--c-text-3);
+  overflow-wrap: anywhere;
+}
+
+.emmy2-pulse-dot {
+  flex: none;
+  width: 0.55em;
+  height: 0.55em;
+  border-radius: 50%;
+  background: var(--c-text-3);
+  transform: translateY(-0.05em);
+}
+
+.emmy2-pulse-ok .emmy2-pulse-dot {
+  background: var(--c-success);
+  animation: emmy2-pulse-beat 1.6s ease-in-out infinite;
+}
+
+.emmy2-pulse-warn {
+  color: var(--c-warning);
+}
+
+.emmy2-pulse-warn .emmy2-pulse-dot {
+  background: var(--c-warning);
+}
+
+.emmy2-pulse-bad {
+  color: var(--c-danger);
+}
+
+.emmy2-pulse-bad .emmy2-pulse-dot {
+  background: var(--c-danger);
+}
+
+@keyframes emmy2-pulse-beat {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .emmy2-pulse-ok .emmy2-pulse-dot {
+    animation: none;
+  }
+}
+
 /* Zeitfenster / Intervall of the selected task, under its title. */
 .emmy2-conv-meta {
   display: flex;
