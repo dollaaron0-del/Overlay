@@ -90,7 +90,18 @@ function callGatewayRpc(method: string, params: unknown): Promise<unknown> {
             maxProtocol: 4,
             client: { id: "gateway-client", version: "1.0.0", platform: "linux", mode: "backend" },
             role: "operator",
-            scopes: ["operator.write"],
+            // 14.11.: sessions.abort works fine on operator.write alone, but
+            // sessions.reset rejects it outright -- errorCode=FORBIDDEN
+            // "missing scope: operator.admin" (confirmed live against the
+            // running Gateway). resetGatewaySession's try/catch in
+            // emmy-conversation-reset.ts swallowed this silently, so every
+            // /neu since the sessions.reset fix shipped (12.11.) looked
+            // like it worked (Overlay's own archive+digest did) while the
+            // actual Gateway-side session reset kept failing -- the real
+            // root cause behind agent:main:overlay:general growing past
+            // 500k/1M tokens and hanging for minutes at a time. See
+            // memory/overlay-reset-gateway-session-fires-spurious-turn.md.
+            scopes: ["operator.write", "operator.admin"],
             caps: [],
             commands: [],
             permissions: {},
