@@ -120,13 +120,15 @@ kbd {
 
 html {
   /* --app-vh is set from window.visualViewport by useDynamicViewportHeight
-     (see web/src/layout/useDynamicViewportHeight.ts) — falls back to the
-     static 100% before that effect runs on first paint, and on browsers
-     without visualViewport support. Needed because iOS Safari (including
-     installed-PWA/standalone mode) doesn't shrink a plain `100%` height
-     when the on-screen keyboard opens, which used to clip/hide the bottom
-     of full-height panels like the project terminal behind the keyboard. */
-  height: var(--app-vh, 100%);
+     (see web/src/layout/useDynamicViewportHeight.ts), but only on iOS —
+     that hook is a workaround for iOS Safari (including installed-PWA/
+     standalone mode) not shrinking a plain height when the on-screen
+     keyboard opens, which used to clip/hide the bottom of full-height
+     panels like the project terminal behind the keyboard. Everywhere else
+     (desktop Chromium, including an app-mode kiosk window resized directly
+     by the window manager) --app-vh stays unset and this falls through to
+     100dvh, which already tracks the real viewport without any JS. */
+  height: var(--app-vh, 100dvh);
   /* Without this, iOS auto-scrolls the whole document to keep a focused
      input above the keyboard, dragging position:fixed elements (e.g. the
      "Emmy" sidebar trigger) out of their pinned spot and exposing empty

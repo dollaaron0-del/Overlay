@@ -19,8 +19,25 @@ import { useEffect } from "react";
 // a threshold well above the shortcut bar but below that separates the two.
 const KEYBOARD_SHRINK_THRESHOLD_PX = 120;
 
+// The sticky-baseline logic below exists only to paper over iOS Safari's
+// refusal to shrink `100%` for the on-screen keyboard. On every other
+// platform (desktop Chromium, including an app-mode kiosk window a window
+// manager resizes directly) it actively misfires: a real, permanent resize
+// smaller than the threshold gets misread as a transient keyboard shrink and
+// --app-vh freezes at the old, larger height — pinning the composer/sidebar
+// past the bottom of the now-smaller real viewport until a reload. Desktop
+// doesn't need any of this; `100dvh` in the CSS fallback already tracks the
+// real viewport correctly without JS, so just leave --app-vh unset there.
+function isIOSLikeViewport(): boolean {
+  const ua = navigator.userAgent;
+  if (/iPad|iPhone|iPod/.test(ua)) return true;
+  // iPadOS reports as "MacIntel" in the UA but exposes touch points a real Mac doesn't.
+  return navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1;
+}
+
 export function useDynamicViewportHeight(): void {
   useEffect(() => {
+    if (!isIOSLikeViewport()) return;
     const viewport = window.visualViewport;
     let baseHeight: number | undefined;
 
