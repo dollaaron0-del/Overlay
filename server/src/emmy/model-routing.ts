@@ -47,6 +47,8 @@ const DEFAULT_CATALOG: RoutingCatalog = {
     HAIKU: "anthropic/claude-haiku-4-5",
     SONNET: "anthropic/claude-sonnet-5",
     SONNET_B: "claude-cli2/claude-sonnet-5",
+    OPUS: "anthropic/claude-opus-5-5",
+    OPUS_B: "claude-cli2/claude-opus-5-5",
   },
   tiers: {
     smalltalk: { model: "FLASH", fallbacks: [] },

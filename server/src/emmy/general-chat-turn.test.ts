@@ -116,7 +116,7 @@ async function runTurn(text: string) {
 test("preferred Abo answers and is recorded on the reply", async () => {
   const result = await runTurn("hallo");
   assert.equal(result.abo, 1);
-  assert.equal(result.reply?.model, "anthropic/claude-sonnet-5");
+  assert.equal(result.reply?.model, "anthropic/claude-opus-5-5");
   assert.equal(result.reply?.aboNote, undefined);
 });
 
@@ -140,7 +140,7 @@ test("a trailing OPTIONS: line becomes clickable choices and is stripped from th
 });
 
 test("limit on Abo 1 → Abo 2 takes over, visibly, with the missed conversation", async () => {
-  limited.add("anthropic/claude-sonnet-5");
+  limited.add("anthropic/claude-opus-5-5");
   const result = await runTurn("zweite Frage");
   assert.equal(result.abo, 2);
   assert.match(result.reply?.aboNote ?? "", /Abo 2 hat übernommen — Abo 1 ist am Limit/);
@@ -152,7 +152,7 @@ test("limit on Abo 1 → Abo 2 takes over, visibly, with the missed conversation
 });
 
 test("Abo 1's CLI hangs (watchdog timeout) → Abo 2 takes over, Abo 1 is NOT marked as limited", async () => {
-  timedOut.add("anthropic/claude-sonnet-5");
+  timedOut.add("anthropic/claude-opus-5-5");
   const result = await runTurn("hängt kurz");
   assert.equal(result.abo, 2);
   assert.equal(received.length, 2);
@@ -165,7 +165,7 @@ test("Abo 1's login is revoked → Abo 2 takes over immediately instead of the w
   // throw) before ever trying Abo 2 — the chat then sat on "arbeitet
   // daran…" with no feedback until the 15-60min stale sweep, instead of
   // failing over in seconds like the CLI does.
-  authBroken.add("anthropic/claude-sonnet-5");
+  authBroken.add("anthropic/claude-opus-5-5");
   const result = await runTurn("login kaputt");
   assert.equal(result.abo, 2);
   assert.equal(received.length, 2);
@@ -175,8 +175,8 @@ test("Abo 1's login is revoked → Abo 2 takes over immediately instead of the w
 });
 
 test("both Abos down (Abo 1 revoked, Abo 2 rate-limited) → BothAbosLimitedError, not a silent hang", async () => {
-  authBroken.add("anthropic/claude-sonnet-5");
-  limited.add("claude-cli2/claude-sonnet-5");
+  authBroken.add("anthropic/claude-opus-5-5");
+  limited.add("claude-cli2/claude-opus-5-5");
   await assert.rejects(runTurn("beide tot"), (err: unknown) => err instanceof turn.BothAbosLimitedError);
   assert.equal((await limitState.getClaudeLimit()).limited, true);
   await limitState.clearClaudeLimit();
@@ -185,7 +185,7 @@ test("both Abos down (Abo 1 revoked, Abo 2 rate-limited) → BothAbosLimitedErro
 test("a known-limited Abo is skipped without another request", async () => {
   await abo.markAboLimited(1, Date.now() + 60_000, "resets 1pm");
   await runTurn("dritte Frage");
-  assert.deepEqual(received.map((r) => r.model), ["claude-cli2/claude-sonnet-5"]);
+  assert.deepEqual(received.map((r) => r.model), ["claude-cli2/claude-opus-5-5"]);
 });
 
 test("back on Abo 1: it gets what Abo 2 answered meanwhile", async () => {
@@ -196,8 +196,8 @@ test("back on Abo 1: it gets what Abo 2 answered meanwhile", async () => {
 });
 
 test("both Abos limited → BothAbosLimitedError and the shared limit flag", async () => {
-  limited.add("anthropic/claude-sonnet-5");
-  limited.add("claude-cli2/claude-sonnet-5");
+  limited.add("anthropic/claude-opus-5-5");
+  limited.add("claude-cli2/claude-opus-5-5");
   await assert.rejects(runTurn("fünfte Frage"), (err: unknown) => err instanceof turn.BothAbosLimitedError);
   assert.equal((await limitState.getClaudeLimit()).limited, true);
   await limitState.clearClaudeLimit();

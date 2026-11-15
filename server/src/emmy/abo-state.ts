@@ -19,10 +19,15 @@ import path from "node:path";
 
 export type AboId = 1 | 2;
 
-/** Gateway model ids the general chat requests per Abo (same models as model-routing.json SONNET / SONNET_B). */
+/**
+ * Gateway model ids the Overlay chat requests per Abo (same models as
+ * model-routing.json OPUS / OPUS_B). Opus since 2026-11-15 (Aaron: the
+ * Overlay chat is where code gets worked on -> Opus; pure writing channels
+ * like WhatsApp stay on Sonnet, set in the Gateway's channels.modelByChannel).
+ */
 export const ABO_MODELS: Record<AboId, string> = {
-  1: "anthropic/claude-sonnet-5",
-  2: "claude-cli2/claude-sonnet-5",
+  1: "anthropic/claude-opus-5-5",
+  2: "claude-cli2/claude-opus-5-5",
 };
 
 /** Maps any model id (requested or reported by the Gateway) to its Abo; undefined for non-Claude-subscription models. */

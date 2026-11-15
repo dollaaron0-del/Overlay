@@ -37,8 +37,8 @@ function clock(iso: string): string {
 }
 
 /** Die beiden Claude-Abos, zwischen denen der Switch umschaltet. */
-const ABO_1 = "anthropic/claude-sonnet-5";
-const ABO_2 = "claude-cli2/claude-sonnet-5";
+const ABO_1 = "anthropic/claude-opus-5-5";
+const ABO_2 = "claude-cli2/claude-opus-5-5";
 
 /**
  * Sidebar-"Modelle"-Widget: ein einziger, immer sichtbarer Zwei-Positionen-

@@ -43,6 +43,7 @@ import { resolveSafePath, UnsafePathError } from "../files/safe-path.js";
 import { indexMessageForMemory, retrieveMemory, purgeMessagesFromMemory } from "./emmy-memory.js";
 import { buildEmmyTurnMessage, buildEmmyChatCompletionsMessage, sessionKeyFor, turnModelFor } from "./emmy-turn-message.js";
 import { getModelOverride } from "../system/model-override.js";
+import { ABO_MODELS, aboOfModel, otherAbo } from "./abo-state.js";
 import { resolveChatRouting, type ResolvedChatRouting } from "./model-routing.js";
 import { getClaudeLimit, noteTurnDispatched, noteAnsweredModel } from "./claude-limit-state.js";
 import { resetGeneralChat } from "./emmy-conversation-reset.js";
@@ -771,10 +772,21 @@ emmySendRouter.post("/:id/messages", async (req, res) => {
   // Modell, kein automatisches Weiterreichen) und schlägt das Routing.
   const manualOverride =
     category === "research" || category === "recurring" ? null : await getModelOverride();
+  // Since 2026-11-15 a pick of one of the two Claude Abos means "this Abo goes
+  // first, the other one steps in at a limit" here too (same meaning the
+  // general chat has had since 2026-09-22) — before, it pinned the turn to
+  // that one Abo with no fallback at all, so a task chat simply failed while
+  // the other Abo was free. Any other pick stays an exact, no-fallback choice.
+  const overrideAbo = aboOfModel(manualOverride);
   const routedModel =
-    manualOverride ??
+    (overrideAbo ? ABO_MODELS[overrideAbo] : manualOverride) ??
     (chatRouting ? chatRouting.model : turnModelFor(category, chat.researchPhase)) ??
     undefined;
+  const routedFallback: (string | undefined) | (string | undefined)[] = overrideAbo
+    ? [ABO_MODELS[otherAbo(overrideAbo)]]
+    : manualOverride
+      ? undefined
+      : turnFallbackModel;
 
   // Turn is out: a research task whose gathering phase is still open now
   // counts as "running" for the sidebar — persisted so the row survives an
@@ -920,7 +932,7 @@ emmySendRouter.post("/:id/messages", async (req, res) => {
       name,
       prompt,
       routedModel,
-      manualOverride ? undefined : turnFallbackModel,
+      routedFallback,
     );
     // Fire-and-return: a resolved call above only means OpenClaw accepted the
     // turn, not that it will ever answer — see emmy-run-watchdog.ts. Research

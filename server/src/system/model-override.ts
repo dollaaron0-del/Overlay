@@ -18,6 +18,11 @@ const STORE_PATH = path.join(process.cwd(), "data", "model-override.json");
 // Only these can be chosen from the UI — must exist in the gateway's
 // agents.defaults.models map (~/.openclaw/openclaw.json).
 export const PICKABLE_MODELS = [
+  "anthropic/claude-opus-5-5",
+  "claude-cli2/claude-opus-5-5",
+  // Kept so a pick stored before 2026-11-15 stays valid — for the two Abos
+  // only the provider matters (which Abo goes first), the model comes from
+  // ABO_MODELS in emmy/abo-state.ts.
   "anthropic/claude-sonnet-5",
   "claude-cli2/claude-sonnet-5",
   "anthropic/claude-haiku-4-5",
