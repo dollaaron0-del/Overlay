@@ -47,6 +47,7 @@ import { resolveChatRouting, type ResolvedChatRouting } from "./model-routing.js
 import { getClaudeLimit, noteTurnDispatched, noteAnsweredModel } from "./claude-limit-state.js";
 import { resetGeneralChat } from "./emmy-conversation-reset.js";
 import { getTasksPanel } from "./tasks-panel.js";
+import { listBackgroundJobs } from "./background-jobs.js";
 
 // CRUD + reads (normal JSON body limit, mounted under protectedApi).
 export const emmyRouter = Router();
@@ -85,6 +86,12 @@ emmyRouter.get("/activity", (_req, res) => {
 // aaron user — see tasks-panel.ts.
 emmyRouter.get("/tasks", async (_req, res) => {
   res.json(await getTasksPanel());
+});
+
+// Background Claude workers (data/emmy-jobs/*.json) for the "Hintergrund" strip.
+// Pure file reads — must never trigger an LLM call.
+emmyRouter.get("/jobs", async (_req, res) => {
+  res.json(await listBackgroundJobs());
 });
 
 // ---- topic windows --------------------------------------------------------

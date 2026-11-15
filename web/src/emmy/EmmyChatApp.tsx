@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useBackgroundJobs, BackgroundSection, BackgroundChatLine, type BackgroundJob } from "./BackgroundJobs";
 import type {
   EmmyActivity,
   EmmyPulse,
@@ -1007,6 +1008,7 @@ export function EmmyChatApp({ onOpenProject }: { onOpenProject?: (projectId: str
   // Which standing delegated task, if any, is open in its detail window.
   const [taskWindowSlug, setTaskWindowSlug] = useState<string | null>(null);
   const tasksPanel = useTasksPanel();
+  const backgroundJobs = useBackgroundJobs();
   // Which program dashboard, if any, is open in its floating window.
   const [dashboardId, setDashboardId] = useState<ProgramId | null>(null);
   // Topic windows live on the server (persisted, pushed over /ws/emmy); the
@@ -1094,6 +1096,7 @@ export function EmmyChatApp({ onOpenProject }: { onOpenProject?: (projectId: str
         taskChats={taskChats}
         activityByChat={activityByChat}
         tasksPanel={tasksPanel}
+        backgroundJobs={backgroundJobs}
         onOpenDashboard={openDashboard}
         onOpenCheck={(id) => {
           setSidebarOpen(false);
@@ -1144,6 +1147,7 @@ export function EmmyChatApp({ onOpenProject }: { onOpenProject?: (projectId: str
             </div>
           )}
           <div className="emmy2-center-input-wrap">
+            <BackgroundChatLine jobs={backgroundJobs} chatId={generalChat?.id ?? null} />
             {pending.length > 0 && (
               <div className="emmy2-pending">
                 {pending.map((p, i) => (
@@ -1368,6 +1372,8 @@ export function EmmyChatApp({ onOpenProject }: { onOpenProject?: (projectId: str
 
             {error && <p className="emmy2-error">{error}</p>}
 
+            <BackgroundChatLine jobs={backgroundJobs} chatId={selectedId} />
+
             {pending.length > 0 && (
               <div className="emmy2-pending">
                 {pending.map((p, i) => (
@@ -1584,6 +1590,7 @@ function EmmySidebar({
   taskChats,
   activityByChat,
   tasksPanel,
+  backgroundJobs,
   onOpenDashboard,
   onOpenCheck,
   onOpenTask,
@@ -1594,6 +1601,7 @@ function EmmySidebar({
   taskChats: EmmyChat[];
   activityByChat: Record<string, EmmyActivity>;
   tasksPanel: TasksPanel | null;
+  backgroundJobs: BackgroundJob[];
   onOpenDashboard: (id: ProgramId) => void;
   onOpenCheck: (id: string) => void;
   onOpenTask: (slug: string) => void;
@@ -1691,6 +1699,8 @@ function EmmySidebar({
               </button>
             </div>
           </section>
+
+          <BackgroundSection jobs={backgroundJobs} />
 
           <section className="emmy2-sidebar-section">
             <h4>Aufgaben</h4>

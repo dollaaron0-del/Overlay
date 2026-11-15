@@ -15,6 +15,9 @@ import { renderMarkdownToPdf, pdfFilenameFor } from "./emmy-pdf.js";
 import { saveGeneratedAttachment, attachLocalUploadFile, splitAttachMarkers } from "./emmy-attachments.js";
 import { splitOptionMarkers } from "./emmy-options.js";
 
+/** `model` that scripts/notify-overlay.sh stamps on its messages. */
+const BACKGROUND_NOTE_MODEL = "emmy-hintergrundjob";
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // LOCAL_ATTACH_MIME, EMMY_UPLOADS_DIR and resolveEmmyUploadPath moved to
@@ -153,7 +156,12 @@ emmyInboundRouter.post("/", async (req, res) => {
   // Feeds the Claude-limit detector: which model actually answered vs. which
   // one the dispatch asked for (claude-limit-state.ts). Any reply that carries
   // a model id counts — interim posts included.
-  if (model) await noteAnsweredModel(chatId, model, claudeResetHint);
+  // Background-job self-reports (scripts/notify-overlay.sh) are no model turn:
+  // they must neither consume the "asked" model of a real turn in flight (which
+  // would misread the missing Claude id as a limit) nor end its "arbeitet
+  // daran" state.
+  const isBackgroundNote = model === BACKGROUND_NOTE_MODEL;
+  if (model && !isBackgroundNote) await noteAnsweredModel(chatId, model, claudeResetHint);
   // Both needsClarification and interim mean "this text reply doesn't
   // conclude the research-gathering phase" — a question and a substantial
   // progress post are different in kind but the same in that regard. Kept as
@@ -211,7 +219,7 @@ emmyInboundRouter.post("/", async (req, res) => {
   // if Aaron had one pending — the pending request stays queued for whenever
   // she actually delivers the summary (see pendingFinalDocument handling
   // below).
-  const isFinalDocument = chat.pendingFinalDocument === true && !nonFinal;
+  const isFinalDocument = chat.pendingFinalDocument === true && !nonFinal && !isBackgroundNote;
   // PDF generation is opt-in only, via an explicit final-document request
   // (pendingFinalDocument) — long replies used to also auto-attach a PDF
   // past EMMY_LONG_REPORT_CHARS, but Aaron found that clickable-PDF link
@@ -258,6 +266,13 @@ emmyInboundRouter.post("/", async (req, res) => {
   );
   publishEmmyMessage(message);
   void indexMessageForMemory(message, chat.title).catch(() => {});
+  if (isBackgroundNote) {
+    // Just a note in the chat: no phase change, no research nudge (an LLM
+    // turn), no "idle" for a turn that may still be running.
+    publishEmmyChats(await listChats());
+    res.status(201).json({ ok: true, background: true });
+    return;
+  }
   // The answer is here, so she is no longer working on this chat.
   markIdle(chatId);
 

@@ -79,3 +79,21 @@ test("a failed research turn does not count as the research summary", async () =
   const messages = await store.listMessages(chat.id);
   assert.match(messages[messages.length - 1].text, /am Limit/);
 });
+
+test("a background-job note lands in the chat without ending a running turn or starting one", async () => {
+  const chat = await store.createChat("task", "Allgemein-Ersatz");
+  activity.markWorking(chat.id);
+
+  const res = await fetch(base, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ chatId: chat.id, text: "Worker fertig.", model: "emmy-hintergrundjob" }),
+  });
+  assert.equal(res.status, 201);
+  assert.equal(((await res.json()) as { background?: boolean }).background, true);
+  assert.equal(activity.isWorking(chat.id), true);
+
+  const messages = await store.listMessages(chat.id);
+  assert.equal(messages[messages.length - 1].text, "Worker fertig.");
+  assert.equal(messages[messages.length - 1].role, "emmy");
+});

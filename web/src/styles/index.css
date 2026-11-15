@@ -3934,3 +3934,53 @@ button.active {
   border: none;
   background: #fff;
 }
+
+/* Hintergrund-Jobs (Claude-Worker): ruhige Zeile über dem Eingabefeld + Sidebar-Liste. */
+.emmy2-bg-line {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--fs-xs);
+  color: var(--c-text-3);
+  overflow-wrap: anywhere;
+}
+
+.emmy2-bg-line .emmy2-pulse-dot {
+  display: inline-block;
+  background: var(--c-success);
+  animation: emmy2-pulse-beat 1.6s ease-in-out infinite;
+}
+
+.emmy2-bg-state {
+  font-size: var(--fs-xs);
+  color: var(--c-text-3);
+}
+
+.emmy2-bg-run,
+.emmy2-bg-ok {
+  color: var(--c-success);
+}
+
+.emmy2-bg-warn {
+  color: var(--c-warning);
+}
+
+.emmy2-bg-bad {
+  color: var(--c-danger);
+}
+
+.emmy2-bg-steps {
+  margin: 0;
+  padding: var(--space-1) var(--space-2) var(--space-1) var(--space-4);
+  font-size: var(--fs-xs);
+  color: var(--c-text-2);
+  max-height: 14rem;
+  overflow-y: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .emmy2-bg-line .emmy2-pulse-dot {
+    animation: none;
+  }
+}
