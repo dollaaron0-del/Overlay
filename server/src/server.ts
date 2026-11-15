@@ -27,6 +27,7 @@ import { vaultRouter } from "./vault/vault.routes.js";
 import { pdfRouter } from "./pdf/pdf.routes.js";
 import { programsProxyMiddleware } from "./programs/programs.proxy.js";
 import { createFreigabeProxy } from "./freigabe/freigabe.proxy.js";
+import { createTresorFreigabeProxy } from "./freigabe/tresor-freigabe.proxy.js";
 import { apiRateLimiter } from "./rate-limit.js";
 import { hasConnectedClients } from "./pty/pty.manager.js";
 import { hostSessionHasClients } from "./pty/host-terminal.manager.js";
@@ -66,6 +67,11 @@ export function createApp() {
   // aaron-Dienstes auf 127.0.0.1:4330) — vor dem allgemeinen /x-Proxy, hinter
   // derselben Authelia-Schranke (requireAuth). Siehe freigabe/freigabe.proxy.ts.
   app.use("/x/freigabe", requireAuth, createFreigabeProxy(config.FREIGABE_APP_URL));
+
+  // Generalisierte Tresor-Freigabe (EIN Passkey, beliebiger Eintrag + feste
+  // Aktion) — eigener aaron-Dienst auf 127.0.0.1:4331, unabhängig vom
+  // ILU-spezifischen Dienst oben. Siehe freigabe/tresor-freigabe.proxy.ts.
+  app.use("/x/tresor-freigabe", requireAuth, createTresorFreigabeProxy(config.TRESOR_FREIGABE_APP_URL));
 
   // Reverse proxy for the program UIs shown in the sidebar dashboard windows
   // (/x/aktien/… -> Streamlit, /x/ki-nachhilfe/… -> the Next.js Lernprogramm).

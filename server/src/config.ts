@@ -305,6 +305,12 @@ const schema = z.object({
   // /x/freigabe/ — see freigabe/freigabe.proxy.ts. systemd --user unit
   // vorlesungs-freigabe.service (user aaron).
   FREIGABE_APP_URL: z.string().default("http://127.0.0.1:4330"),
+  // Generalisierte Tresor-Freigabe (EIN Passkey, beliebiger Eintrag + feste
+  // Aktion), proxied under /x/tresor-freigabe/ — see
+  // freigabe/tresor-freigabe.proxy.ts. Eigener Dienst, eigener Port, läuft
+  // unabhängig neben FREIGABE_APP_URL. systemd --user unit
+  // tresor-freigabe.service (user aaron).
+  TRESOR_FREIGABE_APP_URL: z.string().default("http://127.0.0.1:4331"),
 });
 
 function loadConfig() {
