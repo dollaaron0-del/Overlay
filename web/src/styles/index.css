@@ -4126,6 +4126,58 @@ button.active {
   overflow-y: auto;
 }
 
+.emmy2-bg-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  padding: 0 var(--space-2) var(--space-1);
+}
+
+.emmy2-bg-btn,
+.emmy2-bg-headbtn {
+  font: inherit;
+  font-size: var(--fs-xs);
+  color: var(--c-text-2);
+  background: transparent;
+  border: 1px solid var(--c-border);
+  border-radius: 6px;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+
+.emmy2-bg-headbtn {
+  margin-left: auto;
+  font-family: inherit;
+  letter-spacing: normal;
+  text-transform: none;
+  font-weight: 500;
+  border-color: transparent;
+  padding: 0 4px;
+}
+
+.emmy2-bg-btn.is-primary {
+  color: var(--c-accent-hover);
+  border-color: var(--c-accent);
+}
+
+.emmy2-bg-btn:hover:not(:disabled),
+.emmy2-bg-headbtn:hover:not(:disabled) {
+  color: var(--c-text);
+  border-color: var(--c-text-3);
+}
+
+.emmy2-bg-btn:disabled,
+.emmy2-bg-headbtn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.emmy2-bg-error {
+  padding: 0 var(--space-2);
+  font-size: var(--fs-xs);
+  color: var(--c-danger);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .emmy2-bg-line .emmy2-pulse-dot {
     animation: none;

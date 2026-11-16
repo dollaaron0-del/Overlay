@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { Router, type Response } from "express";
 import { z } from "zod";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -48,7 +48,13 @@ import { resolveChatRouting, type ResolvedChatRouting } from "./model-routing.js
 import { getClaudeLimit, noteTurnDispatched, noteAnsweredModel } from "./claude-limit-state.js";
 import { resetGeneralChat } from "./emmy-conversation-reset.js";
 import { getTasksPanel } from "./tasks-panel.js";
-import { listBackgroundJobs } from "./background-jobs.js";
+import {
+  listBackgroundJobs,
+  hideBackgroundJob,
+  hideFinishedBackgroundJobs,
+  requestBackgroundJobStart,
+  JobActionError,
+} from "./background-jobs.js";
 
 // CRUD + reads (normal JSON body limit, mounted under protectedApi).
 export const emmyRouter = Router();
@@ -93,6 +99,34 @@ emmyRouter.get("/tasks", async (_req, res) => {
 // Pure file reads — must never trigger an LLM call.
 emmyRouter.get("/jobs", async (_req, res) => {
   res.json(await listBackgroundJobs());
+});
+
+// Aaron's two buttons: hide finished jobs, start paused/stopped ones. Both only
+// create empty marker files in the registry; every reply is the fresh list.
+async function jobAction(res: Response, action: () => Promise<unknown>): Promise<void> {
+  try {
+    await action();
+    res.json(await listBackgroundJobs());
+  } catch (err) {
+    if (err instanceof JobActionError) {
+      res.status(err.status).json({ error: err.message });
+      return;
+    }
+    console.error("[emmy/jobs] action failed:", err);
+    res.status(500).json({ error: "Das hat nicht geklappt – bitte Emmy im Chat fragen." });
+  }
+}
+
+emmyRouter.post("/jobs/hide-finished", async (_req, res) => {
+  await jobAction(res, () => hideFinishedBackgroundJobs());
+});
+
+emmyRouter.post("/jobs/:unit/hide", async (req, res) => {
+  await jobAction(res, () => hideBackgroundJob(req.params.unit));
+});
+
+emmyRouter.post("/jobs/:unit/start", async (req, res) => {
+  await jobAction(res, () => requestBackgroundJobStart(req.params.unit));
 });
 
 // ---- topic windows --------------------------------------------------------

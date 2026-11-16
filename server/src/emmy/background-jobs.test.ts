@@ -3,7 +3,13 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { listBackgroundJobs } from "./background-jobs.js";
+import {
+  listBackgroundJobs,
+  hideBackgroundJob,
+  hideFinishedBackgroundJobs,
+  requestBackgroundJobStart,
+  JobActionError,
+} from "./background-jobs.js";
 
 let dir: string;
 const NOW = Date.parse("2026-11-15T15:00:00+01:00");
@@ -95,4 +101,67 @@ test("deletes worker files older than 14 days, leaves everything else alone", as
 
 test("missing directory gives an empty list", async () => {
   assert.deepEqual(await listBackgroundJobs({ dir: path.join(dir, "nope"), now: NOW }), []);
+});
+
+test("a living job with wartet_bis in the future is pausiert and can be started now", async () => {
+  await job("claude-worker-5-1", { wartet_bis: "2026-11-15T15:10:00+01:00" });
+  const [j] = await listBackgroundJobs({ dir, now: NOW, pidAlive: alive });
+  assert.equal(j.status, "pausiert");
+  assert.equal(j.pausedUntil, "2026-11-15T15:10:00+01:00");
+  assert.equal(j.canStart, true);
+  assert.equal(await requestBackgroundJobStart("claude-worker-5-1", { dir, now: NOW, pidAlive: alive }), "jetzt");
+  await fs.access(path.join(dir, "claude-worker-5-1.jetzt"));
+  const [again] = await listBackgroundJobs({ dir, now: NOW, pidAlive: alive });
+  assert.equal(again.startRequested, true);
+  assert.equal(again.canStart, false);
+  await assert.rejects(requestBackgroundJobStart("claude-worker-5-1", { dir, now: NOW, pidAlive: alive }), JobActionError);
+});
+
+test("a stale wartet_bis (worker went back to work) stays laeuft and cannot be started", async () => {
+  await job("claude-worker-5-2", { wartet_bis: "2026-11-15T14:30:00+01:00" });
+  const [j] = await listBackgroundJobs({ dir, now: NOW, pidAlive: alive });
+  assert.equal(j.status, "laeuft");
+  assert.equal(j.canStart, false);
+  await assert.rejects(requestBackgroundJobStart("claude-worker-5-2", { dir, now: NOW, pidAlive: alive }), /läuft schon/);
+});
+
+test("stopped jobs with a stored task get a .start request, old ones without it are refused", async () => {
+  const ended = { ended: "2026-11-15T14:50:00+01:00", exit: 1 };
+  await job("claude-worker-6-1", { status: "limit", neustart: true, ...ended });
+  await job("claude-worker-6-2", { status: "abgebrochen", ...ended });
+  await job("claude-worker-6-3", { status: "fertig", neustart: true, ...ended, exit: 0 });
+  const opts = { dir, now: NOW, pidAlive: alive };
+  const by = Object.fromEntries((await listBackgroundJobs(opts)).map((j) => [j.unit, j]));
+  assert.equal(by["claude-worker-6-1"].canStart, true);
+  assert.equal(by["claude-worker-6-2"].canStart, false);
+  assert.equal(by["claude-worker-6-3"].canStart, false);
+  assert.equal(await requestBackgroundJobStart("claude-worker-6-1", opts), "start");
+  await fs.access(path.join(dir, "claude-worker-6-1.start"));
+  await assert.rejects(requestBackgroundJobStart("claude-worker-6-2", opts), /Emmy im Chat/);
+  await assert.rejects(requestBackgroundJobStart("claude-worker-6-3", opts), /schon fertig/);
+  await assert.rejects(requestBackgroundJobStart("../../etc/passwd", opts), /Unbekannte/);
+});
+
+test("a job with a successor is gone from the list", async () => {
+  await job("claude-worker-7-1", { status: "limit", neustart: true, nachfolger: "claude-worker-7-2", ended: "2026-11-15T14:50:00+01:00" });
+  await job("claude-worker-7-2", { status: "laeuft" });
+  const jobs = await listBackgroundJobs({ dir, now: NOW, pidAlive: alive });
+  assert.deepEqual(jobs.map((j) => j.unit), ["claude-worker-7-2"]);
+});
+
+test("finished jobs can be hidden one by one or all at once; running ones never", async () => {
+  const ended = { ended: "2026-11-15T14:50:00+01:00", exit: 0 };
+  await job("claude-worker-8-1", { status: "fertig", ...ended });
+  await job("claude-worker-8-2", { status: "abgebrochen", ...ended, exit: 1 });
+  await job("claude-worker-8-3", { status: "fertig", ...ended });
+  await job("claude-worker-8-4", {});
+  const opts = { dir, now: NOW, pidAlive: alive };
+  await hideBackgroundJob("claude-worker-8-1", opts);
+  assert.equal((await listBackgroundJobs(opts)).some((j) => j.unit === "claude-worker-8-1"), false);
+  await assert.rejects(hideBackgroundJob("claude-worker-8-4", opts), /läuft noch/);
+  assert.equal(await hideFinishedBackgroundJobs(opts), 2);
+  assert.deepEqual((await listBackgroundJobs(opts)).map((j) => j.unit), ["claude-worker-8-4"]);
+  // A hidden marker on a running job (e.g. restarted under the same unit) is ignored.
+  await fs.writeFile(path.join(dir, "claude-worker-8-4.ausgeblendet"), "");
+  assert.equal((await listBackgroundJobs(opts)).length, 1);
 });
