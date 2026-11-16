@@ -4223,3 +4223,14 @@ button.active {
     animation: none;
   }
 }
+
+/* "Aufheben" im Standby-Panel: schlichter Textlink statt Knopf. */
+.emmy2-standby-link {
+  padding: 0;
+  background: none;
+  border: none;
+  color: var(--c-accent-hover);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
