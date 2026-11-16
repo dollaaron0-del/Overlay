@@ -1700,31 +1700,41 @@ function EmmySidebar({
             )}
           </section>
 
-          <section className="emmy2-sidebar-section">
+          {/* Gibt als einziger Abschnitt Platz ab, wenn die Sidebar voll wird
+              (z. B. neue Hintergrund-Aufgaben): die Liste scrollt dann in sich,
+              mindestens ~3 Zeilen bleiben sichtbar; erst danach scrollt die
+              ganze Sidebar (Aaron, 16.11.2026). */}
+          <section
+            className={`emmy2-sidebar-section emmy2-sidebar-checks${
+              checks.length + research.length > 3 ? " is-squeezable" : ""
+            }`}
+          >
             <h4>Checks &amp; Recherche</h4>
             {checks.length === 0 && research.length === 0 && (
               <p className="empty-hint">Keine Checks, keine Recherchen.</p>
             )}
-            {checks.map((c) => (
-              <StatusRow
-                key={c.id}
-                title={c.title}
-                kind="check"
-                active={!!activityByChat[c.id]}
-                onClick={() => onOpenCheck(c.id)}
-              />
-            ))}
-            {research.map((c) => (
-              <StatusRow
-                key={c.id}
-                title={c.title}
-                kind="research"
-                active={!!activityByChat[c.id]}
-                ready={c.researchPhase === "discussion"}
-                waiting={c.researchPhase === "clarifying"}
-                onClick={() => onOpenCheck(c.id)}
-              />
-            ))}
+            <div className="emmy2-checks-list">
+              {checks.map((c) => (
+                <StatusRow
+                  key={c.id}
+                  title={c.title}
+                  kind="check"
+                  active={!!activityByChat[c.id]}
+                  onClick={() => onOpenCheck(c.id)}
+                />
+              ))}
+              {research.map((c) => (
+                <StatusRow
+                  key={c.id}
+                  title={c.title}
+                  kind="research"
+                  active={!!activityByChat[c.id]}
+                  ready={c.researchPhase === "discussion"}
+                  waiting={c.researchPhase === "clarifying"}
+                  onClick={() => onOpenCheck(c.id)}
+                />
+              ))}
+            </div>
           </section>
 
           <section className="emmy2-sidebar-section emmy2-sidebar-foot">

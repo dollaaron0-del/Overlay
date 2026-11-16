@@ -3159,6 +3159,38 @@ button.active {
 }
 
 /* Fuß der Sidebar: reine Icon-Schalter (Terminal, hart neu laden), nebeneinander. */
+/* Leer-Hinweise in der Sidebar als schlichte Zeile statt zentriertem Block
+   mit großem Polster -- der leere Checks-Abschnitt belegte sonst ~200 px. */
+.emmy2-sidebar-section .empty-hint {
+  justify-content: flex-start;
+  padding: var(--space-1) 0;
+  margin: 0;
+  font-size: var(--fs-xs);
+}
+
+/* Nur "Checks & Recherche" gibt Platz ab, wenn die Sidebar voll wird: die
+   übrigen Abschnitte behalten ihre Höhe, die Check-Liste scrollt in sich und
+   behält mindestens ~3 Zeilen. Reicht auch das nicht, scrollt die ganze
+   Sidebar wie bisher (Aaron, 16.11.2026). */
+.emmy2-sidebar-body > * {
+  flex-shrink: 0;
+}
+
+.emmy2-sidebar-checks.is-squeezable {
+  flex-shrink: 1;
+  min-height: 7.5rem;
+}
+
+.emmy2-checks-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
 .emmy2-sidebar-foot {
   margin-top: auto;
   /* Enger seit Aaron 17.10. (Sidebar ohne Scrollen). */
