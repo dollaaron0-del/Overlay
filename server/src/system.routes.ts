@@ -15,6 +15,7 @@ import { getNetworkThroughput } from "./network-throughput.js";
 import { getModelStatus } from "./system-models.js";
 import { getModelOverride, setModelOverride, PICKABLE_MODELS } from "./system/model-override.js";
 import { evictHostSession } from "./pty/host-terminal.manager.js";
+import { getStandbyPlan, setStandbyPlan, nextWake, validatePlanInput } from "./system/standby-plan.js";
 import { z } from "zod";
 
 export const systemRouter = Router();
@@ -152,14 +153,44 @@ systemRouter.post("/update", async (_req, res) => {
 const STANDBY_WAKE_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
 const STANDBY_TRIGGER_TIMEOUT_MS = 15_000;
 
-systemRouter.post("/standby", async (req, res) => {
-  const parsed = z.object({ wake: z.string() }).safeParse(req.body);
-  if (!parsed.success || !STANDBY_WAKE_RE.test(parsed.data.wake.trim())) {
-    res.status(400).json({ error: "invalid_wake", message: "wake muss HH:MM sein (00:00–23:59)" });
+// Weckplan (Standard-Weckzeit + Ausnahmen). Der automatische Nacht-Standby
+// und der Knopf unten lesen beide diese eine Datei — vorher weckte die
+// Automatik fest um 07:00, egal was im Panel stand. Siehe system/standby-plan.ts.
+systemRouter.get("/standby/plan", async (_req, res) => {
+  const plan = await getStandbyPlan();
+  res.json({ plan, next: nextWake(plan) });
+});
+
+systemRouter.put("/standby/plan", async (req, res) => {
+  const problem = validatePlanInput(req.body);
+  if (problem) {
+    res.status(400).json({ error: "invalid_plan", message: problem });
     return;
   }
-  const wake = parsed.data.wake.trim();
-  const unit = `server-standby@${wake.replace(":", "")}.service`;
+  try {
+    const plan = await setStandbyPlan(req.body);
+    await appendAuditEntry({ type: "server_standby_plan_changed", detail: `${plan.standard}, ${plan.ausnahmen.length} Ausnahme(n)` });
+    res.json({ plan, next: nextWake(plan) });
+  } catch (err) {
+    res.status(500).json({ error: "save_failed", message: (err as Error).message });
+  }
+});
+
+// `{ plan: true }` = Weckzeitpunkt aus dem Weckplan (kann mehrere Tage
+// entfernt sein). Die sudoers-Maske lässt nur vier Ziffern als Instanz zu,
+// deshalb steht die sonst ungültige Uhrzeit 2400 für „nach Plan“ —
+// server-standby.sh liest dann scripts/standby/weckplan.py.
+const STANDBY_PLAN_INSTANCE = "2400";
+
+systemRouter.post("/standby", async (req, res) => {
+  const parsed = z.object({ wake: z.string().optional(), plan: z.boolean().optional() }).safeParse(req.body);
+  const usePlan = parsed.success && parsed.data.plan === true;
+  if (!parsed.success || (!usePlan && !STANDBY_WAKE_RE.test((parsed.data.wake ?? "").trim()))) {
+    res.status(400).json({ error: "invalid_wake", message: "wake muss HH:MM sein (00:00–23:59), oder plan: true" });
+    return;
+  }
+  const wake = usePlan ? "plan" : (parsed.data.wake ?? "").trim();
+  const unit = `server-standby@${usePlan ? STANDBY_PLAN_INSTANCE : wake.replace(":", "")}.service`;
   try {
     const result = await runCommand("sudo", ["systemctl", "start", "--no-block", unit], {
       timeoutMs: STANDBY_TRIGGER_TIMEOUT_MS,

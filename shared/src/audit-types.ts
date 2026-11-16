@@ -11,6 +11,7 @@ export type AuditEventType =
   | "idea_attachment_added"
   | "overlay_update_triggered"
   | "server_standby_triggered"
+  | "server_standby_plan_changed"
   | "recurring_task_triggered"
   | "research_due_check_triggered"
   | "research_watchdog_ran"

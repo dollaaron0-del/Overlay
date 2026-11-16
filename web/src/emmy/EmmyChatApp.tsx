@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useBackgroundJobs, BackgroundSection, BackgroundChatLine, type BackgroundJob } from "./BackgroundJobs";
+import { StandbyPanel } from "./StandbyPanel";
 import type {
   EmmyActivity,
   EmmyPulse,
@@ -1608,22 +1609,6 @@ function EmmySidebar({
   onOpenHostTerminal: () => void;
 }) {
   const [standbyOpen, setStandbyOpen] = useState(false);
-  const [standbyWake, setStandbyWake] = useState("07:00");
-  const [standbyBusy, setStandbyBusy] = useState(false);
-  const [standbyMsg, setStandbyMsg] = useState<string | null>(null);
-
-  const triggerStandby = async () => {
-    setStandbyBusy(true);
-    setStandbyMsg(null);
-    try {
-      await api.post("/api/system/standby", { wake: standbyWake });
-      setStandbyMsg(`Server holt Wartung nach und geht dann in Standby bis ${standbyWake}.`);
-    } catch (err) {
-      setStandbyMsg(err instanceof ApiError ? err.message : "Standby konnte nicht ausgelöst werden.");
-    } finally {
-      setStandbyBusy(false);
-    }
-  };
 
   useEffect(() => {
     if (!open) return;
@@ -1765,43 +1750,15 @@ function EmmySidebar({
             <button
               type="button"
               className={`emmy2-sidebar-reload emmy2-sidebar-icon-only${standbyOpen ? " is-active" : ""}`}
-              onClick={() => {
-                setStandbyMsg(null);
-                setStandbyOpen((v) => !v);
-              }}
-              title="Server über Nacht in Standby (weckt sich selbst)"
+              onClick={() => setStandbyOpen((v) => !v)}
+              title="Standby und Weckzeiten (Server weckt sich selbst)"
               aria-label="Standby"
             >
               <IconMoon size={16} />
             </button>
           </section>
 
-          {standbyOpen && (
-            <section className="emmy2-sidebar-section emmy2-standby-panel">
-              <h4>Standby über Nacht</h4>
-              <p className="empty-hint">
-                Der Server holt erst ~30 min Wartung nach (Backups u.&nbsp;a.), geht dann in
-                S3-Standby und weckt sich zur gewählten Uhrzeit selbst wieder.
-              </p>
-              <label className="emmy2-standby-row">
-                <span>Wecken um</span>
-                <input
-                  type="time"
-                  value={standbyWake}
-                  onChange={(e) => setStandbyWake(e.target.value)}
-                />
-              </label>
-              <button
-                type="button"
-                className="emmy2-standby-go"
-                onClick={triggerStandby}
-                disabled={standbyBusy || !/^([01]\d|2[0-3]):[0-5]\d$/.test(standbyWake)}
-              >
-                {standbyBusy ? "…" : `Jetzt in Standby bis ${standbyWake}`}
-              </button>
-              {standbyMsg && <p className="emmy2-standby-msg">{standbyMsg}</p>}
-            </section>
-          )}
+          {standbyOpen && <StandbyPanel />}
         </div>
       </aside>
     </>
