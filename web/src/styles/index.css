@@ -3483,10 +3483,11 @@ button.active {
   font-size: var(--fs-sm);
 }
 
-/* Zwei schlichte Kacheln zu den Programm-Dashboards, unter dem Server-Widget. */
+/* Schlichte Kacheln zu den Programm-Dashboards, unter dem Server-Widget.
+   Alle in einer Reihe (Aaron 16.11.: Platz für Hintergrund-Aufgaben). */
 .emmy2-dash-links {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--space-2);
 }
 
@@ -3507,8 +3508,15 @@ button.active {
   font-size: var(--fs-xs);
   text-align: center;
   white-space: nowrap;
+  min-width: 0;
   cursor: pointer;
   transition: border-color var(--motion-fast) var(--ease-tactile), color var(--motion-fast) var(--ease-tactile);
+}
+
+.emmy2-dash-card span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .emmy2-dash-card svg {
