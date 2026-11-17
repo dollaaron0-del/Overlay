@@ -143,7 +143,8 @@ export async function listBackgroundJobs(opts: ListOptions = {}): Promise<Backgr
 
       const ended = str(j.ended) && !Number.isNaN(Date.parse(str(j.ended))) ? str(j.ended) : null;
       // Finished jobs drop out 24 h after they ended; a dead one 24 h after its last file write.
-      if (status !== "laeuft") {
+      // Pausiert is neither finished nor dead — the process is alive and waiting, so it stays visible.
+      if (status !== "laeuft" && status !== "pausiert") {
         const endedMs = ended ? Date.parse(ended) : st.mtimeMs;
         if (now - endedMs > RECENT_MS) continue;
       }
