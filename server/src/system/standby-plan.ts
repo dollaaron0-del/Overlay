@@ -43,6 +43,8 @@ export type NextWake = {
   grund: string;
   /** Mornings skipped because of a "nicht wecken" exception. */
   uebersprungen: number;
+  /** id of the ausnahme that set zeit/grund, or null when it's the standard time (or more than one exception is involved). */
+  ausnahmeId: string | null;
 };
 
 const STORE_PATH = path.join(process.cwd(), "data", "standby-plan.json");
@@ -110,21 +112,21 @@ export function validatePlanInput(raw: unknown): string | null {
   return null;
 }
 
-function ruleFor(plan: StandbyPlan, day: string): { zeit: string | null; grund: string } {
+function ruleFor(plan: StandbyPlan, day: string): { zeit: string | null; grund: string; ausnahmeId: string | null } {
   for (let i = plan.ausnahmen.length - 1; i >= 0; i--) {
     const a = plan.ausnahmen[i];
     if (a.von <= day && day <= a.bis) {
-      return { zeit: a.wecken, grund: a.notiz ? `Ausnahme: ${a.notiz}` : "Ausnahme" };
+      return { zeit: a.wecken, grund: a.notiz ? `Ausnahme: ${a.notiz}` : "Ausnahme", ausnahmeId: a.id };
     }
   }
-  return { zeit: plan.standard, grund: "Standard" };
+  return { zeit: plan.standard, grund: "Standard", ausnahmeId: null };
 }
 
 export function nextWake(plan: StandbyPlan, now: Date = new Date()): NextWake {
   let skipped = 0;
   for (let i = 0; i <= MAX_DAYS; i++) {
     const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i);
-    const { zeit, grund } = ruleFor(plan, isoDate(day));
+    const { zeit, grund, ausnahmeId } = ruleFor(plan, isoDate(day));
     if (zeit === null) {
       skipped++;
       continue;
@@ -132,13 +134,20 @@ export function nextWake(plan: StandbyPlan, now: Date = new Date()): NextWake {
     const [h, m] = zeit.split(":").map(Number);
     const at = new Date(day.getFullYear(), day.getMonth(), day.getDate(), h, m);
     if (at.getTime() - now.getTime() > LEAD_MS) {
-      return { datum: isoDate(day), zeit, grund, uebersprungen: skipped };
+      return { datum: isoDate(day), zeit, grund, uebersprungen: skipped, ausnahmeId };
     }
   }
   // More than MAX_DAYS of "nicht wecken" in a row: the RTC alarm does not
   // reach further, so wake on the last possible morning at the standard time.
+  // Possibly several overlapping exceptions caused the skips, so no single id applies.
   const last = new Date(now.getFullYear(), now.getMonth(), now.getDate() + MAX_DAYS);
-  return { datum: isoDate(last), zeit: plan.standard, grund: `Obergrenze ${MAX_DAYS} Tage`, uebersprungen: skipped };
+  return {
+    datum: isoDate(last),
+    zeit: plan.standard,
+    grund: `Obergrenze ${MAX_DAYS} Tage`,
+    uebersprungen: skipped,
+    ausnahmeId: null,
+  };
 }
 
 export async function getStandbyPlan(): Promise<StandbyPlan> {

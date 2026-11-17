@@ -17,7 +17,7 @@ type StandbyException = {
 };
 
 type StandbyPlan = { standard: string; ausnahmen: StandbyException[] };
-type NextWake = { datum: string; zeit: string; grund: string; uebersprungen: number };
+type NextWake = { datum: string; zeit: string; grund: string; uebersprungen: number; ausnahmeId: string | null };
 type PlanResponse = { plan: StandbyPlan; next: NextWake };
 
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -109,14 +109,18 @@ export function StandbyPanel() {
         <p className="emmy2-standby-hint">
           Nächstes Mal abweichend: <strong>{nextLabel}</strong> ({next.grund}
           {next.uebersprungen > 0 ? `, ${next.uebersprungen} Morgen ohne Wecken davor` : ""}).{" "}
-          <button
-            type="button"
-            className="emmy2-standby-link"
-            onClick={() => void save({ ...plan, ausnahmen: [] })}
-            disabled={saving}
-          >
-            Aufheben
-          </button>
+          {next.ausnahmeId && (
+            <button
+              type="button"
+              className="emmy2-standby-link"
+              onClick={() =>
+                void save({ ...plan, ausnahmen: plan.ausnahmen.filter((a) => a.id !== next.ausnahmeId) })
+              }
+              disabled={saving}
+            >
+              Aufheben
+            </button>
+          )}
         </p>
       )}
 
