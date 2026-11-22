@@ -429,6 +429,15 @@ function IconShirt(props: { size?: number }) {
   );
 }
 
+function IconHome(props: { size?: number }) {
+  return (
+    <Icon {...props}>
+      <path d="M3 10.5 12 3l9 7.5" />
+      <path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5" />
+    </Icon>
+  );
+}
+
 function IconSidebar(props: { size?: number }) {
   return (
     <Icon {...props}>
@@ -1681,6 +1690,14 @@ function EmmySidebar({
               >
                 <IconShirt size={22} />
                 <span>Kleiderschrank</span>
+              </button>
+              <button
+                type="button"
+                className="emmy2-dash-card"
+                onClick={() => onOpenDashboard("wohnungen")}
+              >
+                <IconHome size={22} />
+                <span>Wohnungen</span>
               </button>
             </div>
           </section>

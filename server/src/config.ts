@@ -301,6 +301,9 @@ const schema = z.object({
   // Kleiderschrank-App (FastAPI, serves at "/", same root-serving pattern as
   // KI-Nachhilfe above) — systemd --user unit "kleiderschrank.service".
   KLEIDERSCHRANK_APP_URL: z.string().default("http://127.0.0.1:8504"),
+  // Wohnungen-Kachel (Durchsicht-Runden der Wohnungssuche + Notizfelder,
+  // stdlib-Python, serves at "/") — systemd --user unit "wohnungen.service".
+  WOHNUNGEN_APP_URL: z.string().default("http://127.0.0.1:8505"),
   // Face-ID-Freigabe des Vorlesungs-Abgleichs (WebAuthn+PRF), proxied under
   // /x/freigabe/ — see freigabe/freigabe.proxy.ts. systemd --user unit
   // vorlesungs-freigabe.service (user aaron).

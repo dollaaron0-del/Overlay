@@ -10,6 +10,7 @@ const TITLES: Record<ProgramId, string> = {
   aktien: "Aktien-Bot",
   "ki-nachhilfe": "KI-Nachhilfe",
   kleiderschrank: "Kleiderschrank",
+  wohnungen: "Wohnungen",
 };
 
 /** Tile metadata for the sidebar "Dashboards" section — id, label, iframe path. */
@@ -18,5 +19,5 @@ export function listProgramMeta(): ProgramMeta[] {
 }
 
 export function isProgramId(x: string): x is ProgramId {
-  return x === "aktien" || x === "ki-nachhilfe" || x === "kleiderschrank";
+  return x === "aktien" || x === "ki-nachhilfe" || x === "kleiderschrank" || x === "wohnungen";
 }
