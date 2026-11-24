@@ -304,6 +304,9 @@ const schema = z.object({
   // Wohnungen-Kachel (Durchsicht-Runden der Wohnungssuche + Notizfelder,
   // stdlib-Python, serves at "/") — systemd --user unit "wohnungen.service".
   WOHNUNGEN_APP_URL: z.string().default("http://127.0.0.1:8505"),
+  // Steuer-Kachel (Stand Steuererklärung 2025 + Antwortfelder, stdlib-Python,
+  // serves at "/") — systemd --user unit "steuer.service".
+  STEUER_APP_URL: z.string().default("http://127.0.0.1:8506"),
   // Face-ID-Freigabe des Vorlesungs-Abgleichs (WebAuthn+PRF), proxied under
   // /x/freigabe/ — see freigabe/freigabe.proxy.ts. systemd --user unit
   // vorlesungs-freigabe.service (user aaron).

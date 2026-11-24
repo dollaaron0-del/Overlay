@@ -438,6 +438,15 @@ function IconHome(props: { size?: number }) {
   );
 }
 
+function IconReceipt(props: { size?: number }) {
+  return (
+    <Icon {...props}>
+      <path d="M6 3h12v18l-3-2-3 2-3-2-3 2V3z" />
+      <path d="M9 8h6M9 12h6M9 16h3" />
+    </Icon>
+  );
+}
+
 function IconSidebar(props: { size?: number }) {
   return (
     <Icon {...props}>
@@ -1698,6 +1707,14 @@ function EmmySidebar({
               >
                 <IconHome size={22} />
                 <span>Wohnungen</span>
+              </button>
+              <button
+                type="button"
+                className="emmy2-dash-card"
+                onClick={() => onOpenDashboard("steuer")}
+              >
+                <IconReceipt size={22} />
+                <span>Steuer</span>
               </button>
             </div>
           </section>

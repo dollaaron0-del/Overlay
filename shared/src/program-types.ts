@@ -2,9 +2,9 @@
 // same-origin under /x/<id>/ by the Overlay server (see programs.proxy.ts) and
 // rendered in an iframe dashboard window.
 
-export type ProgramId = "aktien" | "ki-nachhilfe" | "kleiderschrank" | "wohnungen";
+export type ProgramId = "aktien" | "ki-nachhilfe" | "kleiderschrank" | "wohnungen" | "steuer";
 
-export const PROGRAM_IDS: ProgramId[] = ["aktien", "ki-nachhilfe", "kleiderschrank", "wohnungen"];
+export const PROGRAM_IDS: ProgramId[] = ["aktien", "ki-nachhilfe", "kleiderschrank", "wohnungen", "steuer"];
 
 /** Sidebar tile metadata: label + the same-origin path the dashboard window iframes. */
 export interface ProgramMeta {
