@@ -734,11 +734,7 @@ export function EmmyChatApp({ onOpenProject }: { onOpenProject?: (projectId: str
     // stale source count forever. So on every reconnect, re-fetch chats and
     // activity from REST (the server's current truth) and drop the "already
     // loaded" mark for whatever chat is open so its messages get refetched too.
-    const unsubOpen = socket.onOpen(() => {
-      // A gap in the socket connection is also a gap in stream-chunk
-      // delivery — any provisional streaming text from before the gap is
-      // unrecoverable and would otherwise sit frozen mid-sentence forever.
-      setStreamingByChat({});
+    const refreshFromServer = () => {
       api
         .get<EmmyChat[]>("/api/emmy/chats")
         .then(setChats)
@@ -758,10 +754,33 @@ export function EmmyChatApp({ onOpenProject }: { onOpenProject?: (projectId: str
       // reload (01.12.2026). Only chats actually on screen refetch (lazy
       // effects for selectedId / generalChat), so clearing all is cheap.
       setLoadedChats((prev) => (prev.size === 0 ? prev : new Set()));
+    };
+    const unsubOpen = socket.onOpen(() => {
+      // A gap in the socket connection is also a gap in stream-chunk
+      // delivery — any provisional streaming text from before the gap is
+      // unrecoverable and would otherwise sit frozen mid-sentence forever.
+      setStreamingByChat({});
+      refreshFromServer();
     });
+    // iOS Safari can hand a backgrounded tab back with its socket still
+    // reporting OPEN although it missed everything in between — no close, so
+    // no reconnect and no onOpen refresh. Refetch on every return to the tab
+    // too (01.12.2026: game-night replies only showed after manual reload).
+    let lastVisibleRefresh = 0;
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      const now = Date.now();
+      if (now - lastVisibleRefresh < 2000) return; // visibilitychange + pageshow fire together
+      lastVisibleRefresh = now;
+      refreshFromServer();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("pageshow", onVisible);
     return () => {
       unsubscribe();
       unsubOpen();
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("pageshow", onVisible);
       socket.close();
     };
   }, []);
