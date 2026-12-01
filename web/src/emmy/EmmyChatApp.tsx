@@ -751,12 +751,13 @@ export function EmmyChatApp({ onOpenProject }: { onOpenProject?: (projectId: str
         .get<EmmyTopicWindow[]>("/api/emmy/topic-windows")
         .then(setTopicWindows)
         .catch(() => {});
-      setLoadedChats((prev) => {
-        if (!selectedIdRef.current || !prev.has(selectedIdRef.current)) return prev;
-        const next = new Set(prev);
-        next.delete(selectedIdRef.current);
-        return next;
-      });
+      // Drop every "already loaded" mark, not just the selected chat's: the
+      // general chat sits in the center view with selectedId === null, so a
+      // selected-only reset never refetched it — replies that landed while
+      // iOS Safari had the tab backgrounded stayed invisible until a manual
+      // reload (01.12.2026). Only chats actually on screen refetch (lazy
+      // effects for selectedId / generalChat), so clearing all is cheap.
+      setLoadedChats((prev) => (prev.size === 0 ? prev : new Set()));
     });
     return () => {
       unsubscribe();
