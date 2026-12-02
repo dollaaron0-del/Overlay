@@ -305,4 +305,11 @@ export type EmmyServerMessage =
    */
   | { type: "stream-reset"; chatId: string }
   | { type: "stream-chunk"; chatId: string; delta: string }
-  | { type: "stream-end"; chatId: string };
+  | { type: "stream-end"; chatId: string }
+  /**
+   * Only ever sent to the kiosk's own /ws/emmy connection (see
+   * ws.server.ts's isKiosk check) — tells it to show the given same-origin
+   * path full-screen (the KI-Nachhilfe Spickzettel-Anzeige while Aaron
+   * learns on the iPad) or, when `path` is null, return to the normal view.
+   */
+  | { type: "kiosk-focus"; path: string | null };

@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { config } from "../config.js";
 import { getProject, resolveProjectDir } from "../projects/projects.registry.js";
+import { isProgramId } from "../programs/programs.js";
 import { describeProcess, restartProcess, startProcess, statusOf, stopProcess } from "../pm2/pm2.service.js";
 import { systemdAction, systemdStatus } from "../systemd/systemd.service.js";
 import { systemdUserAction, systemdUserStatus } from "../systemduser/systemduser.service.js";
@@ -10,6 +11,7 @@ import { runProjectDeploy } from "../projects/deploy-service.js";
 import { runBackupJob } from "../backup/backup-job.js";
 import { runCommand } from "../security/run-tool.js";
 import { appendAuditEntry } from "../audit/audit-log.js";
+import { publishKioskFocus } from "../emmy/kiosk-focus.js";
 
 export const automationRouter = Router();
 
@@ -157,4 +159,25 @@ automationRouter.post("/scan", async (_req, res) => {
   } catch (err) {
     res.status(500).json({ error: "trigger_failed", message: (err as Error).message });
   }
+});
+
+// Lets a local backend (currently just KI-Nachhilfe's notifyOverlayKiosk(),
+// same box, no browser involved — see its server.js) tell the kiosk display
+// to show one of its own pages full-screen while Aaron is actively learning
+// there, and to go back when he's done. Delivery is kiosk-only — see
+// ws.server.ts's isKiosk check — so this never pops anything up on the iPad
+// or any other device that happens to have the Overlay open.
+automationRouter.post("/kiosk/focus-program", (req, res) => {
+  const { id, path } = req.body ?? {};
+  if (!isProgramId(id) || typeof path !== "string" || !path.startsWith("/")) {
+    res.status(400).json({ error: "bad_request" });
+    return;
+  }
+  publishKioskFocus(`/x/${id}${path}`);
+  res.json({ ok: true });
+});
+
+automationRouter.post("/kiosk/unfocus-program", (_req, res) => {
+  publishKioskFocus(null);
+  res.json({ ok: true });
 });

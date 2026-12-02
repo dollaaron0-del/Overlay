@@ -9,6 +9,7 @@ import {
   subscribeToEmmyChatCleared,
   subscribeToEmmyStream,
 } from "./emmy-bus.js";
+import { getCurrentKioskFocus, subscribeToKioskFocus } from "./kiosk-focus.js";
 import { listActivities } from "./emmy-activity.js";
 import { listTopicWindows } from "./topic-window-store.js";
 
@@ -17,8 +18,13 @@ import { listTopicWindows } from "./topic-window-store.js";
  * client fetches per-chat messages over REST when a chat is opened). Then
  * streams new messages, chat-list changes and activity changes live — same
  * "backlog then live" shape as deploy.ws.ts.
+ *
+ * `isKiosk` (see ws.server.ts/auth.middleware.ts's isLocalKioskUpgradeRequest)
+ * additionally subscribes this one connection to kiosk-focus pushes — never
+ * sent to a non-kiosk connection, so the iPad/phone never see them even if
+ * they happened to run the same client code.
  */
-export function handleEmmyConnection(ws: WebSocket): void {
+export function handleEmmyConnection(ws: WebSocket, isKiosk: boolean): void {
   const send = (msg: EmmyServerMessage) => {
     if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg));
   };
@@ -35,6 +41,13 @@ export function handleEmmyConnection(ws: WebSocket): void {
   );
   const unsubChatCleared = subscribeToEmmyChatCleared((chatId) => send({ type: "chat-cleared", chatId }));
   const unsubStream = subscribeToEmmyStream((event) => send(event));
+
+  let unsubKioskFocus = () => {};
+  if (isKiosk) {
+    send({ type: "kiosk-focus", path: getCurrentKioskFocus() });
+    unsubKioskFocus = subscribeToKioskFocus((path) => send({ type: "kiosk-focus", path }));
+  }
+
   ws.on("close", () => {
     unsubMessages();
     unsubChats();
@@ -42,5 +55,6 @@ export function handleEmmyConnection(ws: WebSocket): void {
     unsubTopicWindows();
     unsubChatCleared();
     unsubStream();
+    unsubKioskFocus();
   });
 }

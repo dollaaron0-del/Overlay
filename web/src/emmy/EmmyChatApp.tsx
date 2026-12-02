@@ -711,6 +711,8 @@ export function EmmyChatApp({ onOpenProject }: { onOpenProject?: (projectId: str
         dropStreaming(msg.chatId);
       } else if (msg.type === "topic-windows") {
         setTopicWindows(msg.topicWindows);
+      } else if (msg.type === "kiosk-focus") {
+        setKioskFocusPath(msg.path);
       } else if (msg.type === "chat-cleared") {
         // The general chat's history was archived + blanked server-side (/neu
         // or a research spin-off). Drop the local copy and the "loaded" mark so
@@ -1050,6 +1052,10 @@ export function EmmyChatApp({ onOpenProject }: { onOpenProject?: (projectId: str
   const backgroundJobs = useBackgroundJobs();
   // Which program dashboard, if any, is open in its floating window.
   const [dashboardId, setDashboardId] = useState<ProgramId | null>(null);
+  // Kiosk-only (see ws.server.ts's isKiosk check — stays null on every other
+  // device): full-screen same-origin path to show instead of the normal UI
+  // while Aaron learns on the iPad, pushed over /ws/emmy's "kiosk-focus".
+  const [kioskFocusPath, setKioskFocusPath] = useState<string | null>(null);
   // Topic windows live on the server (persisted, pushed over /ws/emmy); the
   // z-order is a pure view concern and stays local.
   const [topicWindows, setTopicWindows] = useState<EmmyTopicWindow[]>([]);
@@ -1121,6 +1127,7 @@ export function EmmyChatApp({ onOpenProject }: { onOpenProject?: (projectId: str
 
   return (
     <div className="emmy2-app" data-view={showCenter ? "center" : "chat"}>
+      {kioskFocusPath && <KioskFocusOverlay path={kioskFocusPath} onDismiss={() => setKioskFocusPath(null)} />}
       <ClaudeLimitBanner />
       <button
         className="emmy2-sidebar-trigger"
@@ -2766,6 +2773,48 @@ function HostTerminalWindow({
         <TerminalPanel wsPath={`/ws/host-terminal/${terminalId}`} pendingSend={pendingSend} onPendingSent={onPendingSent} />
       </div>
       <div className="emmy2-topicwin-resize" onPointerDown={start("resize")} />
+    </div>
+  );
+}
+
+/**
+ * Kiosk-only full-screen takeover (see ws.server.ts's isKiosk check — the
+ * message this reacts to is never even sent to any other device). Unlike
+ * DashboardWindow below, this is deliberately not a floating/draggable
+ * panel: the Spickzettel-Anzeige page is meant to fill the whole display at
+ * ~1 m reading distance, and it already brings its own dark/full-bleed
+ * layout, so this wrapper does nothing but cover the normal UI with it.
+ * The small × is just a manual escape hatch (e.g. Aaron standing right at
+ * the server) — it only hides the overlay locally; the next kiosk-focus
+ * push (or a reload) brings it right back, by design, since the source of
+ * truth stays server-side.
+ */
+function KioskFocusOverlay({ path, onDismiss }: { path: string; onDismiss: () => void }) {
+  return (
+    <div style={{ position: "fixed", inset: 0, zIndex: 9999, background: "#0b0e14" }}>
+      <iframe
+        src={path}
+        title="Spickzettel-Anzeige"
+        style={{ width: "100%", height: "100%", border: "none" }}
+      />
+      <button
+        onClick={onDismiss}
+        title="Ausblenden"
+        style={{
+          position: "fixed",
+          top: 10,
+          right: 10,
+          width: 28,
+          height: 28,
+          borderRadius: 6,
+          border: "1px solid #232a3b",
+          background: "rgba(19,23,34,.85)",
+          color: "#9aa4b8",
+          cursor: "pointer",
+        }}
+      >
+        <IconX size={14} />
+      </button>
     </div>
   );
 }

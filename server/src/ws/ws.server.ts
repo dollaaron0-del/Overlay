@@ -1,6 +1,6 @@
 import type { Server as HttpServer } from "node:http";
 import { WebSocketServer } from "ws";
-import { isAuthenticatedUpgradeRequest } from "../auth/auth.middleware.js";
+import { isAuthenticatedUpgradeRequest, isLocalKioskUpgradeRequest } from "../auth/auth.middleware.js";
 import { handlePtyConnection, handleHostPtyConnection } from "../pty/pty.ws.js";
 import { handleLogsConnection } from "../pm2/pm2.ws.js";
 import { handleStatusConnection } from "./status.ws.js";
@@ -71,7 +71,7 @@ export function attachWebSocketServer(server: HttpServer): WebSocketServer {
       } else if (segments[1] === "deploy" && segments[2]) {
         handleDeployConnection(ws, segments[2]);
       } else if (segments[1] === "emmy") {
-        handleEmmyConnection(ws);
+        handleEmmyConnection(ws, isLocalKioskUpgradeRequest(req));
       } else if (segments[1] === "agent-decisions" && segments[2]) {
         handleAgentDecisionsConnection(ws, segments[2]);
       } else {

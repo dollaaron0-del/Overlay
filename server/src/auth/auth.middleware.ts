@@ -33,3 +33,16 @@ export function isAuthenticatedUpgradeRequest(req: IncomingMessage): boolean {
 export function getRemoteUser(req: Request): string | undefined {
   return remoteUser(req.headers);
 }
+
+/**
+ * True for the kiosk's direct connection to 127.0.0.1:4317 (see
+ * overlay-kiosk.service's xinitrc — it bypasses Caddy entirely, so Authelia
+ * never runs and this header is never set), false for anything that came
+ * through the Tailscale/Caddy edge (iPad, phone — forward_auth always sets
+ * it there, AUTH_DISABLED notwithstanding). Used to scope kiosk-only pushes
+ * (see kiosk-focus.ts) to the one connection that should actually act on
+ * them.
+ */
+export function isLocalKioskUpgradeRequest(req: IncomingMessage): boolean {
+  return remoteUser(req.headers) === undefined;
+}
