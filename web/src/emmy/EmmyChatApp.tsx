@@ -794,12 +794,19 @@ export function EmmyChatApp({ onOpenProject }: { onOpenProject?: (projectId: str
     // reporting OPEN although it missed everything in between — no close, so
     // no reconnect and no onOpen refresh. Refetch on every return to the tab
     // too (01.12.2026: game-night replies only showed after manual reload).
+    // The REST refetch alone only overwrites the *current* data once; a
+    // zombie socket that still reports OPEN keeps intercepting every
+    // stream-chunk/message/activity event afterwards, so the UI freezes
+    // again on the next reply. reconnectNow() forces the dead connection out
+    // regardless of its reported readyState (see ws.ts), replacing it with a
+    // live one instead of just papering over the gap once.
     let lastVisibleRefresh = 0;
     const onVisible = () => {
       if (document.visibilityState !== "visible") return;
       const now = Date.now();
       if (now - lastVisibleRefresh < 2000) return; // visibilitychange + pageshow fire together
       lastVisibleRefresh = now;
+      socket.reconnectNow();
       refreshFromServer();
     };
     document.addEventListener("visibilitychange", onVisible);
