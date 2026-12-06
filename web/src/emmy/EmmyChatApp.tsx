@@ -544,6 +544,30 @@ function useTasksPanel(): TasksPanel | null {
 }
 
 /**
+ * Zahl im Kreis auf der Wohnungen-Kachel: Wohnungen ohne Notiz, die nicht als
+ * "nicht mehr verfügbar" markiert sind (Aaron, 06.12.2026). Kommt direkt aus
+ * der Kachel-App (same-origin über den /x/wohnungen/-Proxy). Pollt nur, solange
+ * die Sidebar offen ist; fällt der Dienst aus, verschwindet der Kreis still.
+ */
+function useWohnungenOffen(active: boolean): number | null {
+  const [offen, setOffen] = useState<number | null>(null);
+  useEffect(() => {
+    if (!active) return;
+    const load = () =>
+      fetch("/x/wohnungen/api/offen", { credentials: "same-origin", cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d: { offen?: unknown } | null) =>
+          setOffen(d && typeof d.offen === "number" ? d.offen : null),
+        )
+        .catch(() => setOffen(null));
+    load();
+    const interval = setInterval(load, 30_000);
+    return () => clearInterval(interval);
+  }, [active]);
+  return offen;
+}
+
+/**
  * Slim top strip shown while both Claude accounts are rate-limited: the chat
  * keeps going on Gemini, but coding turns only draft a plan (server/src/emmy/
  * model-routing.ts + claude-limit-state.ts). Polls the same /api/system/models
@@ -1654,6 +1678,7 @@ function EmmySidebar({
   onOpenHostTerminal: () => void;
 }) {
   const [standbyOpen, setStandbyOpen] = useState(false);
+  const wohnungenOffen = useWohnungenOffen(open);
 
   useEffect(() => {
     if (!open) return;
@@ -1731,7 +1756,15 @@ function EmmySidebar({
                 type="button"
                 className="emmy2-dash-card"
                 onClick={() => onOpenDashboard("wohnungen")}
+                title={
+                  wohnungenOffen ? `${wohnungenOffen} neue Wohnung${wohnungenOffen === 1 ? "" : "en"} noch offen` : undefined
+                }
               >
+                {!!wohnungenOffen && (
+                  <span className="emmy2-dash-badge" aria-label={`${wohnungenOffen} offen`}>
+                    {wohnungenOffen > 99 ? "99+" : wohnungenOffen}
+                  </span>
+                )}
                 <IconHome size={22} />
                 <span>Wohnungen</span>
               </button>

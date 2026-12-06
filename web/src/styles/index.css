@@ -3519,6 +3519,29 @@ button.active {
   text-overflow: ellipsis;
 }
 
+.emmy2-dash-card {
+  position: relative;
+}
+
+/* Zahl im Kreis oben rechts (z. B. offene Wohnungen, Aaron 06.12.2026). */
+.emmy2-dash-card .emmy2-dash-badge {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--c-accent);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  overflow: visible;
+}
+
 .emmy2-dash-card svg {
   color: var(--c-text-3);
   transition: color var(--motion-fast) var(--ease-tactile);
