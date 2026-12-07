@@ -12,6 +12,8 @@ import { runBackupJob } from "../backup/backup-job.js";
 import { runCommand } from "../security/run-tool.js";
 import { appendAuditEntry } from "../audit/audit-log.js";
 import { publishKioskFocus } from "../emmy/kiosk-focus.js";
+import { publishKioskZettelSplit } from "../emmy/kiosk-zettel.js";
+import { isKioskConnected } from "../emmy/kiosk-presence.js";
 
 export const automationRouter = Router();
 
@@ -180,4 +182,33 @@ automationRouter.post("/kiosk/focus-program", (req, res) => {
 automationRouter.post("/kiosk/unfocus-program", (_req, res) => {
   publishKioskFocus(null);
   res.json({ ok: true });
+});
+
+// Auftrag 6 (06.12.2026): non-covering counterpart to focus-program — shows
+// the given same-origin path (always the KI-Nachhilfe Spickzettel-Anzeige
+// today) as a right-half panel next to whatever's already on the kiosk
+// screen (notably the ki-nachhilfe Lernprogramm-Fenster, which gets shrunk
+// to the left half for as long as the panel is open — see
+// EmmyChatApp.tsx's splitLeft handling on DashboardWindow). Always
+// ki-nachhilfe-scoped — unlike focus-program there's no second caller today,
+// so no need for a generic program id in the payload.
+automationRouter.post("/kiosk/zettel-split", (req, res) => {
+  const { path } = req.body ?? {};
+  if (typeof path !== "string" || !path.startsWith("/")) {
+    res.status(400).json({ error: "bad_request" });
+    return;
+  }
+  publishKioskZettelSplit(`/x/ki-nachhilfe${path}`);
+  res.json({ ok: true });
+});
+
+automationRouter.post("/kiosk/zettel-unsplit", (_req, res) => {
+  publishKioskZettelSplit(null);
+  res.json({ ok: true });
+});
+
+// Lets KI-Nachhilfe decide whether to even show its ⇄-button: no point
+// offering "Zettel aufs Display" if no kiosk tab is open to receive it.
+automationRouter.get("/kiosk/status", (_req, res) => {
+  res.json({ connected: isKioskConnected() });
 });

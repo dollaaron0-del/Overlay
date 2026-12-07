@@ -312,4 +312,14 @@ export type EmmyServerMessage =
    * path full-screen (the KI-Nachhilfe Spickzettel-Anzeige while Aaron
    * learns on the iPad) or, when `path` is null, return to the normal view.
    */
-  | { type: "kiosk-focus"; path: string | null };
+  | { type: "kiosk-focus"; path: string | null }
+  /**
+   * Only ever sent to the kiosk's own /ws/emmy connection, like `kiosk-focus`
+   * above — but non-covering: tells the kiosk to show the given same-origin
+   * path as a right-half side panel (the KI-Nachhilfe Spickzettel-Anzeige)
+   * next to whatever's already on screen, instead of taking over the whole
+   * display. `path` null closes the panel again. Auftrag 6 (06.12.2026):
+   * Aaron wants the Spickzettel next to the running Lernprogramm window, not
+   * instead of it.
+   */
+  | { type: "kiosk-zettel"; path: string | null };

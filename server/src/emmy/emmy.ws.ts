@@ -10,6 +10,8 @@ import {
   subscribeToEmmyStream,
 } from "./emmy-bus.js";
 import { getCurrentKioskFocus, subscribeToKioskFocus } from "./kiosk-focus.js";
+import { getCurrentKioskZettelSplit, subscribeToKioskZettelSplit } from "./kiosk-zettel.js";
+import { registerKioskConnection, unregisterKioskConnection } from "./kiosk-presence.js";
 import { listActivities } from "./emmy-activity.js";
 import { listTopicWindows } from "./topic-window-store.js";
 
@@ -43,9 +45,13 @@ export function handleEmmyConnection(ws: WebSocket, isKiosk: boolean): void {
   const unsubStream = subscribeToEmmyStream((event) => send(event));
 
   let unsubKioskFocus = () => {};
+  let unsubKioskZettel = () => {};
   if (isKiosk) {
+    registerKioskConnection();
     send({ type: "kiosk-focus", path: getCurrentKioskFocus() });
     unsubKioskFocus = subscribeToKioskFocus((path) => send({ type: "kiosk-focus", path }));
+    send({ type: "kiosk-zettel", path: getCurrentKioskZettelSplit() });
+    unsubKioskZettel = subscribeToKioskZettelSplit((path) => send({ type: "kiosk-zettel", path }));
   }
 
   ws.on("close", () => {
@@ -56,5 +62,7 @@ export function handleEmmyConnection(ws: WebSocket, isKiosk: boolean): void {
     unsubChatCleared();
     unsubStream();
     unsubKioskFocus();
+    unsubKioskZettel();
+    if (isKiosk) unregisterKioskConnection();
   });
 }

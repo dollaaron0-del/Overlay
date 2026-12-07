@@ -737,6 +737,8 @@ export function EmmyChatApp({ onOpenProject }: { onOpenProject?: (projectId: str
         setTopicWindows(msg.topicWindows);
       } else if (msg.type === "kiosk-focus") {
         setKioskFocusPath(msg.path);
+      } else if (msg.type === "kiosk-zettel") {
+        setKioskZettelPath(msg.path);
       } else if (msg.type === "chat-cleared") {
         // The general chat's history was archived + blanked server-side (/neu
         // or a research spin-off). Drop the local copy and the "loaded" mark so
@@ -1080,6 +1082,11 @@ export function EmmyChatApp({ onOpenProject }: { onOpenProject?: (projectId: str
   // device): full-screen same-origin path to show instead of the normal UI
   // while Aaron learns on the iPad, pushed over /ws/emmy's "kiosk-focus".
   const [kioskFocusPath, setKioskFocusPath] = useState<string | null>(null);
+  // Kiosk-only, non-covering counterpart (Auftrag 6, 06.12.2026): a right-half
+  // Spickzettel panel next to whatever's already on screen, pushed over
+  // /ws/emmy's "kiosk-zettel". When set and the ki-nachhilfe DashboardWindow
+  // is open, that window shrinks to the left half for as long as this is set.
+  const [kioskZettelPath, setKioskZettelPath] = useState<string | null>(null);
   // Topic windows live on the server (persisted, pushed over /ws/emmy); the
   // z-order is a pure view concern and stays local.
   const [topicWindows, setTopicWindows] = useState<EmmyTopicWindow[]>([]);
@@ -1557,7 +1564,14 @@ export function EmmyChatApp({ onOpenProject }: { onOpenProject?: (projectId: str
           />
         ) : null;
       })()}
-      {dashboardId && <DashboardWindow id={dashboardId} onClose={() => setDashboardId(null)} />}
+      {dashboardId && (
+        <DashboardWindow
+          id={dashboardId}
+          onClose={() => setDashboardId(null)}
+          splitLeft={dashboardId === "ki-nachhilfe" && !!kioskZettelPath}
+        />
+      )}
+      {kioskZettelPath && <ZettelSplitPanel path={kioskZettelPath} />}
       {(() => {
         const t = taskWindowSlug
           ? tasksPanel?.tasks.find((x) => x.slug === taskWindowSlug)
@@ -2852,7 +2866,19 @@ function KioskFocusOverlay({ path, onDismiss }: { path: string; onDismiss: () =>
   );
 }
 
-function DashboardWindow({ id, onClose }: { id: ProgramId; onClose: () => void }) {
+function DashboardWindow({
+  id,
+  onClose,
+  splitLeft = false,
+}: {
+  id: ProgramId;
+  onClose: () => void;
+  /** Auftrag 6 (06.12.2026): shrink to the left half while the Spickzettel
+   *  side panel is open next to it, without touching `geo` — so it snaps
+   *  right back to its previous size/position once splitLeft turns false
+   *  again, no extra restore bookkeeping needed. */
+  splitLeft?: boolean;
+}) {
   const [meta, setMeta] = useState<ProgramMeta | null>(null);
   const [metaError, setMetaError] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
@@ -2915,12 +2941,19 @@ function DashboardWindow({ id, onClose }: { id: ProgramId; onClose: () => void }
     window.addEventListener("pointerup", onUp);
   };
 
+  // While split, ignore the geo the user last dragged to and pin the window
+  // to the left half instead — geo itself stays untouched underneath, so it
+  // reappears exactly where it was once splitLeft goes false again.
+  const renderGeo = splitLeft
+    ? { x: 8, y: 8, w: Math.round(window.innerWidth / 2) - 16, h: window.innerHeight - 16 }
+    : geo;
+
   return (
     <div
       className="emmy2-topicwin emmy2-dashwin"
-      style={{ left: geo.x, top: geo.y, width: geo.w, height: geo.h, zIndex: 60 }}
+      style={{ left: renderGeo.x, top: renderGeo.y, width: renderGeo.w, height: renderGeo.h, zIndex: 60 }}
     >
-      <header className="emmy2-topicwin-head" onPointerDown={start("move")}>
+      <header className="emmy2-topicwin-head" onPointerDown={splitLeft ? undefined : start("move")}>
         <span className="emmy2-topicwin-title">{meta?.title ?? "Dashboard"}</span>
         <div className="emmy2-dashwin-actions">
           {meta && (
@@ -2951,7 +2984,39 @@ function DashboardWindow({ id, onClose }: { id: ProgramId; onClose: () => void }
           />
         )}
       </div>
-      <div className="emmy2-topicwin-resize" onPointerDown={start("resize")} />
+      {!splitLeft && <div className="emmy2-topicwin-resize" onPointerDown={start("resize")} />}
+    </div>
+  );
+}
+
+/**
+ * Kiosk-only, non-covering counterpart to KioskFocusOverlay (Auftrag 6,
+ * 06.12.2026): a right-half Spickzettel panel next to whatever else is on
+ * screen — notably the ki-nachhilfe DashboardWindow, which shrinks to the
+ * left half for as long as this is mounted (see its splitLeft prop). No
+ * manual dismiss button: unlike the full-screen overlay this doesn't block
+ * anything underneath, so there's nothing to escape from locally — it
+ * closes only via the next "kiosk-zettel" push (Aaron's ⇄-button on the
+ * iPad), same source-of-truth-stays-server-side design as KioskFocusOverlay.
+ */
+function ZettelSplitPanel({ path }: { path: string }) {
+  return (
+    <div
+      style={{
+        position: "fixed",
+        top: 8,
+        right: 8,
+        bottom: 8,
+        width: "calc(50% - 16px)",
+        zIndex: 9000,
+        background: "#0b0e14",
+        border: "1px solid #232a3b",
+        borderRadius: 8,
+        overflow: "hidden",
+        boxShadow: "0 4px 24px rgba(0,0,0,.4)",
+      }}
+    >
+      <iframe src={path} title="Spickzettel" style={{ width: "100%", height: "100%", border: "none" }} />
     </div>
   );
 }
