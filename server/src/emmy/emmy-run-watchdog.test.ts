@@ -149,7 +149,15 @@ test("watchHookTurn is a no-op when a watcher for this chat is already running",
   watchdog.watchHookTurn(chat.id); // second call must not start a competing interval
 
   await waitFor(() => activity.isWorking(chat.id) === false);
-  const messages = await store.listMessages(chat.id);
+
+  // Same race as the first test above: isWorking flips before the notice's
+  // async appendMessage resolves, so wait for the notice itself rather than
+  // reading messages the instant isWorking goes false.
+  let messages = await store.listMessages(chat.id);
+  for (let i = 0; i < 100 && messages.length === 0; i++) {
+    await new Promise((r) => setTimeout(r, 10));
+    messages = await store.listMessages(chat.id);
+  }
   // Exactly one notice, not two, proves only one watcher was ever running.
   assert.equal(messages.filter((m) => m.text === activity.STALE_NOTICE).length, 1);
 });

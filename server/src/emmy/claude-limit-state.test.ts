@@ -88,14 +88,26 @@ test("markBothClaudeAbosLimited schedules a precise resume check that fires on i
   assert.equal((await limitState.getClaudeLimit()).limited, true);
 
   // schedulePreciseResumeCheck adds a fixed 2s buffer on top of the given
-  // delay — wait past that, not just past the raw 50ms, before asserting.
-  await new Promise((r) => setTimeout(r, 2_500));
+  // delay, and the fired check itself does an async dynamic import plus an
+  // HTTP round trip — poll for the actual effect instead of a flat sleep so
+  // a loaded machine (many test files running concurrently) doesn't turn a
+  // merely-slow check into a false failure.
+  const deadline = Date.now() + 10_000;
+  while (!receivedSessionKeys.includes("agent:main:overlay:precise-check-task") && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 50));
+  }
 
   assert.ok(
     receivedSessionKeys.includes("agent:main:overlay:precise-check-task"),
     "expected the precise check to have resent the paused chat on its own",
   );
-  const chat = (await store.listChats()).find((c) => c.id === "precise-check-task");
+  // The resend's updateChat (clearing claudeLimitPausedAt) happens right
+  // after the HTTP call that just landed above — give it a moment to settle.
+  let chat = (await store.listChats()).find((c) => c.id === "precise-check-task");
+  for (let i = 0; i < 50 && chat?.claudeLimitPausedAt; i++) {
+    await new Promise((r) => setTimeout(r, 20));
+    chat = (await store.listChats()).find((c) => c.id === "precise-check-task");
+  }
   assert.equal(chat?.claudeLimitPausedAt ?? null, null);
 });
 
