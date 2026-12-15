@@ -16,6 +16,25 @@ let receivedSessionKeys: string[];
 let limitState: typeof import("./claude-limit-state.js");
 let store: typeof import("./emmy-store.js");
 
+/**
+ * Polls instead of a fixed sleep: the precise-check timer under test fires a
+ * dynamic import (first use of emmy-scheduler.js in this process) followed by
+ * an HTTP round trip, both of which can take far longer than their usual
+ * sub-second cost when the full suite runs many test files concurrently. A
+ * fixed sleep sized for the quiet case races that load and, worse, can let
+ * the timer fire late into the *next* test. Waiting for the real condition
+ * (bounded by a generous timeout that only trips on a genuine failure) keeps
+ * the test from handing control onward until the background work is done.
+ */
+async function waitUntil(predicate: () => boolean | Promise<boolean>, timeoutMs: number): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    if (await predicate()) return;
+    if (Date.now() >= deadline) return;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
+
 before(async () => {
   receivedSessionKeys = [];
   mockServer = http.createServer((req, res) => {
@@ -88,26 +107,19 @@ test("markBothClaudeAbosLimited schedules a precise resume check that fires on i
   assert.equal((await limitState.getClaudeLimit()).limited, true);
 
   // schedulePreciseResumeCheck adds a fixed 2s buffer on top of the given
-  // delay, and the fired check itself does an async dynamic import plus an
-  // HTTP round trip — poll for the actual effect instead of a flat sleep so
-  // a loaded machine (many test files running concurrently) doesn't turn a
-  // merely-slow check into a false failure.
-  const deadline = Date.now() + 10_000;
-  while (!receivedSessionKeys.includes("agent:main:overlay:precise-check-task") && Date.now() < deadline) {
-    await new Promise((r) => setTimeout(r, 50));
-  }
+  // delay — wait past that, not just past the raw 50ms, before asserting.
+  // See waitUntil's doc comment for why this polls instead of a fixed sleep.
+  await waitUntil(async () => {
+    if (!receivedSessionKeys.includes("agent:main:overlay:precise-check-task")) return false;
+    const chat = (await store.listChats()).find((c) => c.id === "precise-check-task");
+    return (chat?.claudeLimitPausedAt ?? null) === null;
+  }, 15_000);
 
   assert.ok(
     receivedSessionKeys.includes("agent:main:overlay:precise-check-task"),
     "expected the precise check to have resent the paused chat on its own",
   );
-  // The resend's updateChat (clearing claudeLimitPausedAt) happens right
-  // after the HTTP call that just landed above — give it a moment to settle.
-  let chat = (await store.listChats()).find((c) => c.id === "precise-check-task");
-  for (let i = 0; i < 50 && chat?.claudeLimitPausedAt; i++) {
-    await new Promise((r) => setTimeout(r, 20));
-    chat = (await store.listChats()).find((c) => c.id === "precise-check-task");
-  }
+  const chat = (await store.listChats()).find((c) => c.id === "precise-check-task");
   assert.equal(chat?.claudeLimitPausedAt ?? null, null);
 });
 
