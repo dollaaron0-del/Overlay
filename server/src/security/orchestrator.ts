@@ -1,4 +1,6 @@
 import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import type { Finding, LlmTriage, ScanReport, ToolResult } from "@overlay/shared";
 import { summarize } from "@overlay/shared";
 import { config } from "../config.js";
@@ -49,6 +51,74 @@ async function runStage(
   }
 }
 
+// Directory *names* skipped on the full-filesystem pass below: large,
+// regenerable, or already-covered-elsewhere content (Ollama's model blobs,
+// Python/Node virtualenvs, node_modules — already covered by npm-audit
+// above — and backup archives) that just cost CPU/RAM without adding real
+// malware-detection value.
+const CLAM_SKIP_DIR_NAMES = ["node_modules", "venv", ".venv", "ollama", ".ollama"];
+
+// `nice`'s argv for wrapping the full-system pass, so it doesn't starve
+// everything else sharing this box while it runs.
+const NICE_IONICE_ARGS = ["-n", "19", "ionice", "-c3"];
+
+function withOr(flag: string, values: string[]): string[] {
+  return values.flatMap((v, i) => (i === 0 ? [flag, v] : ["-o", flag, v]));
+}
+
+function findFullSystemFilesArgs(scanPath: string): string[] {
+  return [
+    scanPath,
+    "(", ...withOr("-path", ["/proc", "/sys", "/dev", "/run"]), ")", "-prune", "-o",
+    "(", ...withOr("-name", CLAM_SKIP_DIR_NAMES), "-o", "-iname", "*backup*", ")", "-prune", "-o",
+    "-type", "f", "-print",
+  ];
+}
+
+function clamscanExcludeDirArgs(): string[] {
+  const names = CLAM_SKIP_DIR_NAMES.map((n) => n.replace(/^\./, "\\.")).join("|");
+  return ["--exclude-dir=^/(proc|sys|dev|run)", `--exclude-dir=/(${names})$`, "--exclude-dir=[Bb]ackup"];
+}
+
+async function isClamdReachable(): Promise<boolean> {
+  try {
+    const { exitCode } = await runCommand("clamdscan", ["--ping", "1"], { timeoutMs: 5_000 });
+    return exitCode === 0;
+  } catch {
+    return false; // clamdscan missing, or clamd not responding — use the clamscan fallback below
+  }
+}
+
+/**
+ * Scans the whole filesystem through the already-running clamd daemon
+ * instead of a standalone clamscan: clamd already holds the virus database
+ * in memory (kept warm for on-access scanning), so this avoids loading a
+ * second, independent ~1GB copy of the same database just for this one
+ * nightly pass. `find` (run as this root-owned process) produces the file
+ * list so the exclusions above apply consistently; `--fdpass` lets clamd
+ * (which runs as an unprivileged user) read files via a file descriptor
+ * this process opened, and `--multiscan` uses clamd's worker threads
+ * (MaxThreads in clamd.conf) instead of scanning single-threaded.
+ */
+async function runClamdscanFullSystem(): Promise<{ stdout: string }> {
+  const fileListPath = path.join(os.tmpdir(), `overlay-clamscan-filelist-${process.pid}.txt`);
+  try {
+    const { stdout: fileList } = await runCommand(
+      "nice",
+      [...NICE_IONICE_ARGS, "find", ...findFullSystemFilesArgs(config.FULL_SYSTEM_SCAN_PATH)],
+      { timeoutMs: 30 * 60_000, maxBufferBytes: 256 * 1024 * 1024 },
+    );
+    await fs.writeFile(fileListPath, fileList);
+    return runCommand(
+      "nice",
+      [...NICE_IONICE_ARGS, "clamdscan", "--fdpass", "--multiscan", "-i", "--stdout", "-f", fileListPath],
+      { timeoutMs: 6 * 60 * 60_000 },
+    );
+  } finally {
+    await fs.rm(fileListPath, { force: true });
+  }
+}
+
 async function runClamAvStage(): Promise<ToolResult> {
   return runStage(
     "clamav",
@@ -56,9 +126,16 @@ async function runClamAvStage(): Promise<ToolResult> {
       // Best-effort signature update; freshclam can legitimately fail (rate
       // limits, no network yet) without that invalidating the scan itself.
       await runCommand("freshclam", [], { timeoutMs: 5 * 60_000 }).catch(() => undefined);
+
+      if (await isClamdReachable()) {
+        return runClamdscanFullSystem();
+      }
+
+      // clamd isn't running — fall back to a standalone scan, reniced so it
+      // doesn't starve everything else sharing this box during the day.
       return runCommand(
-        "clamscan",
-        ["-r", "-i", "--stdout", "--exclude-dir=^/(proc|sys|dev|run)", config.FULL_SYSTEM_SCAN_PATH],
+        "nice",
+        [...NICE_IONICE_ARGS, "clamscan", "-r", "-i", "--stdout", ...clamscanExcludeDirArgs(), config.FULL_SYSTEM_SCAN_PATH],
         { timeoutMs: 6 * 60 * 60_000 },
       );
     },
